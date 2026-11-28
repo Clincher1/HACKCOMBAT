@@ -162,12 +162,19 @@ import {
   getInventoryItemDefinition,
 } from '../../shared/inventory.config';
 import {
+  activePassiveItemKey,
+  CRYPTO_CHIP_ITEM_KEY,
+  CRYPTO_CHIP_TROPHY_LEVEL,
+  ENERGY_DRINK_ITEM_KEY,
   EXPLOIT_INJECTION_ITEM_KEY,
   getConsumableItem,
+  INVENTORY_SLOT_CAP,
   LEVEL_ITEM_MILESTONES,
   PHOENIX_PROTOCOL_ITEM_KEY,
+  pickConsumableByRarity,
   rollDailyFullSetItem,
   rollItemDrop,
+  rollItemRarity,
   rollLevelItem,
   type ItemDropSource,
 } from '../../shared/consumables.config';
@@ -190,6 +197,7 @@ import { getDailyIncidentDefinition } from '../../shared/incidents.config';
 import type {
   ActiveMissionInstance,
   ApiSyncResponse,
+  ConsumableUsageState,
   ContractState,
   HackSessionState,
   LollipopState,
@@ -837,7 +845,34 @@ function normalizeStats(raw: unknown): PlayerProgressStats {
     exploitInjectionReady: src.exploitInjectionReady === true,
     channelBoostUntil: isoOrNull(src.channelBoostUntil),
     itemMilestones: keyArr(src.itemMilestones, 8),
+    // v1.8 «Предметы и эффекты»: таймер энерго-напитка и дневные лимиты.
+    // Тем же белым списком: не перечислишь — поле молча потеряется на сейве.
+    regenBoostUntil: isoOrNull(src.regenBoostUntil),
+    consumableUsage: normalizeConsumableUsage(src.consumableUsage),
   };
+}
+
+/**
+ * v1.8: счётчик применений расходников за сутки.
+ *
+ * Битый jsonb (старый формат, `byKey` не объект, отрицательные значения) не
+ * должен ни падать, ни открывать бесконечные применения: всё, что не похоже на
+ * пару «известный ключ → целое ≥ 0», отбрасывается.
+ */
+function normalizeConsumableUsage(raw: unknown): ConsumableUsageState | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const src = raw as { dayKey?: unknown; byKey?: unknown };
+  const dayKey = utcDayOrNull(src.dayKey);
+  if (!dayKey) return null;
+  const byKey: Record<string, number> = {};
+  if (src.byKey && typeof src.byKey === 'object') {
+    for (const [key, value] of Object.entries(src.byKey as Record<string, unknown>)) {
+      if (!getConsumableItem(key)) continue;
+      const count = Math.floor(safeNonNeg(value, 0));
+      if (count > 0) byKey[key] = count;
+    }
+  }
+  return { dayKey, byKey };
 }
 
 /**
@@ -1035,6 +1070,14 @@ async function grantItemToPlayer(
 ): Promise<number> {
   const cfg = getConsumableItem(itemKey);
   if (!cfg) throw new Error('Неизвестный предмет');
+  // v1.8: сетка инвентаря — 12 слотов. Новый ТИП предмета сверх лимита не
+  // выдаём (иначе он молча занял бы 13-ю клетку, которой нет в UI). Стопки
+  // существующих предметов лимитом не ограничены.
+  const occupiesNewSlot = getItemQty(record, itemKey) === 0;
+  const usedSlots = Object.keys(record.items ?? {}).filter((key) => getItemQty(record, key) > 0).length;
+  if (occupiesNewSlot && usedSlots >= INVENTORY_SLOT_CAP) {
+    throw new Error('Инвентарь заполнен: все 12 слотов заняты');
+  }
   const nowIso = new Date().toISOString();
   const storage = itemStorageMode(mode);
   const previous = record.items?.[itemKey];
@@ -1137,7 +1180,10 @@ function buildItemDropAlert(itemKey: string, source: ItemDropSource): GameAlert 
     id: crypto.randomUUID(),
     type: 'success',
     title: `Вы получили: ${name}`,
-    message: `${rarity} дроп ${where}. Примени в инвентаре.`,
+    // v1.8: пассив не применяют — иначе подсказка вела бы в тупик.
+    message: cfg?.passive
+      ? `${rarity} дроп ${where}. Пассив уже работает — применять не нужно.`
+      : `${rarity} дроп ${where}. Примени в инвентаре.`,
   };
 }
 
@@ -1163,6 +1209,31 @@ async function rollAndGrantLoot(
   }
   record.stats.hasNewItems = true;
   alerts.push(buildItemDropAlert(item.key, source));
+
+  // v1.8: крипто-чип — пассив «двойной дроп». Дубликаты чипа не стакаются
+  // (activePassiveKey возвращает один ключ), поэтому второй ролл бывает максимум
+  // один, сколько бы чипов ни лежало в инвентаре.
+  const passiveKey = activePassiveKey(record);
+  const passiveCfg = passiveKey ? getConsumableItem(passiveKey) : null;
+  if (
+    passiveCfg &&
+    passiveCfg.effect.kind === 'passive_drop_reroll' &&
+    Math.random() < passiveCfg.effect.chance
+  ) {
+    const extra = pickConsumableByRarity(rollItemRarity());
+    try {
+      await grantItemToPlayer(record, mode, extra.key, source, 'double_drop');
+      alerts.push({
+        id: crypto.randomUUID(),
+        type: 'success',
+        title: `🧠 ${passiveCfg.name}: двойной дроп`,
+        message: `Второй предмет за тот же взлом: ${extra.name}.`,
+      });
+    } catch (err) {
+      console.warn('[inventory] double drop failed', (err as Error).message);
+    }
+  }
+
   return item.key;
 }
 
@@ -1176,6 +1247,23 @@ async function grantLevelMilestoneItems(
   alerts: GameAlert[]
 ): Promise<void> {
   const level = getLevelProgress(Math.floor(safeNonNeg(record.xp, 0))).level;
+
+  // v1.8: крипто-чип — трофей за 10 уровень, один раз за всё время.
+  //
+  // Проверка стоит ДО рубежей и опирается на владение, а не на метку рубежа:
+  // игроки, которые прошли 10 уровень раньше релиза, иначе не получили бы чип
+  // никогда. Условие «предмета нет» делает выдачу идемпотентной, а сам чип в
+  // дроп-пул не входит — иначе он выпадал бы бесполезным дубликатом.
+  if (level >= CRYPTO_CHIP_TROPHY_LEVEL && getItemQty(record, CRYPTO_CHIP_ITEM_KEY) === 0) {
+    try {
+      await grantItemToPlayer(record, mode, CRYPTO_CHIP_ITEM_KEY, 'level', 'trophy_level_10');
+      record.stats.hasNewItems = true;
+      alerts.push(buildItemDropAlert(CRYPTO_CHIP_ITEM_KEY, 'level'));
+    } catch (err) {
+      console.warn('[inventory] trophy grant failed', (err as Error).message);
+    }
+  }
+
   const granted = Array.isArray(record.stats.itemMilestones) ? record.stats.itemMilestones : [];
   const pending = LEVEL_ITEM_MILESTONES.filter(
     (milestone) => level >= milestone && !granted.includes(`level_${milestone}`)
@@ -1203,6 +1291,81 @@ function channelBoostUntilMs(record: StoredPlayerRecord): number {
 
 function isChannelBoostActive(record: StoredPlayerRecord, nowMs: number = Date.now()): boolean {
   return channelBoostUntilMs(record) > nowMs;
+}
+
+/**
+ * v1.8: процент к скорости регена от «Энерго-напитка».
+ *
+ * В сейве лежит только время (`stats.regenBoostUntil`), процент берётся из
+ * каталога: если завтра баланс поменяется на +20%, у игроков в инвентаре ничего
+ * не сломается — эффект просто станет другим. Просроченный таймер даёт 0, а
+ * само поле не чистим: чистить его на каждом чтении — лишняя запись в jsonb.
+ */
+function activeRegenBoostPct(record: StoredPlayerRecord, nowMs: number = Date.now()): number {
+  const until = Date.parse(String(record.stats.regenBoostUntil ?? ''));
+  if (!Number.isFinite(until) || until <= nowMs) return 0;
+  const cfg = getConsumableItem(ENERGY_DRINK_ITEM_KEY);
+  return cfg && cfg.effect.kind === 'regen' ? cfg.effect.pctBoost : 0;
+}
+
+/** v1.8: единственный активный пассивный эффект игрока (дубликаты не считаются). */
+function activePassiveKey(record: StoredPlayerRecord): string | null {
+  const owned = Object.keys(record.items ?? {}).filter((key) => getItemQty(record, key) > 0);
+  return activePassiveItemKey(owned);
+}
+
+/** Лимит применений предмета за игровые сутки: 0 — лимита нет. */
+function consumableDailyLimit(itemKey: string): number {
+  const cfg = getConsumableItem(itemKey);
+  return Math.max(0, Math.floor(Number(cfg?.dailyLimit ?? 0) || 0));
+}
+
+/**
+ * v1.8: счётчик применений на игровые сутки.
+ *
+ * Живёт в stats jsonb (`consumableUsage`), поэтому миграция не нужна. Смена дня
+ * обнуляет счётчик целиком: «вчерашние» применения не должны съедать сегодняшние.
+ */
+function ensureConsumableUsage(record: StoredPlayerRecord, dayKey: string): ConsumableUsageState {
+  const current = record.stats.consumableUsage;
+  const valid =
+    current &&
+    typeof current === 'object' &&
+    current.dayKey === dayKey &&
+    current.byKey &&
+    typeof current.byKey === 'object';
+  if (!valid) {
+    record.stats.consumableUsage = { dayKey, byKey: {} };
+    return record.stats.consumableUsage;
+  }
+  // Чистим мусор из jsonb: только известные предметы и целые неотрицательные числа.
+  const byKey: Record<string, number> = {};
+  for (const [key, value] of Object.entries(current.byKey)) {
+    if (!getConsumableItem(key)) continue;
+    const count = Math.floor(safeNonNeg(value, 0));
+    if (count > 0) byKey[key] = count;
+  }
+  current.byKey = byKey;
+  return current;
+}
+
+/** Сколько раз предмет уже применён в эти игровые сутки. */
+function consumableUsesToday(record: StoredPlayerRecord, itemKey: string, nowMs: number = Date.now()): number {
+  const usage = ensureConsumableUsage(record, getGameDayKey(nowMs));
+  return Math.max(0, Math.floor(safeNonNeg(usage.byKey[itemKey], 0)));
+}
+
+/** Записать применение предмета в счётчик суток (после фактического списания). */
+function markConsumableUse(record: StoredPlayerRecord, itemKey: string, nowMs: number = Date.now()): number {
+  const usage = ensureConsumableUsage(record, getGameDayKey(nowMs));
+  const next = Math.max(0, Math.floor(safeNonNeg(usage.byKey[itemKey], 0))) + 1;
+  usage.byKey[itemKey] = next;
+  return next;
+}
+
+/** Канонический заголовок эффекта регена — один и тот же в алерте и в UI-подписи. */
+function regenBoostLabel(pctBoost: number): string {
+  return `+${Math.round(pctBoost * 100)}% к скорости регена`;
 }
 
 function ensureDailyTasks(record: StoredPlayerRecord, dayKey: string): DailyTaskState {
@@ -1562,6 +1725,8 @@ function grantChips(
 /** Единая точка расчёта производных характеристик — чтобы сервер и UI считали одинаково. */
 function deriveStats(record: StoredPlayerRecord, nowMs: number = Date.now()): DerivedStats {
   return computeDerivedStats({
+    // v1.8: временный процент энерго-напитка входит в скорость регена аддитивно.
+    regenBoostPct: activeRegenBoostPct(record, nowMs),
     cards: record.cards,
     team: record.team,
     rep: record.rep,
@@ -2996,6 +3161,8 @@ function buildResponse(
     inventory: getInventoryState(record),
     // «Инвентарь оживает»: только серверные стопки из player_items.
     items: itemStacks(record),
+    // v1.8: единственный активный пассив — считает сервер, клиент только рисует.
+    passiveItemKey: activePassiveKey(record),
     derived,
   };
 
@@ -3257,6 +3424,10 @@ async function applyConsumableItem(
   if (getItemQty(record, itemKey) <= 0) {
     throw new Error('Этого предмета нет в инвентаре');
   }
+  if (cfg.passive) {
+    // v1.8: пассив не применяют — он либо лежит в инвентаре и работает, либо нет.
+    throw new Error('Пассивный предмет: эффект работает, пока он лежит в инвентаре, — применять нечего');
+  }
   if (!cfg.usable) {
     throw new Error('Этот предмет срабатывает сам — применить вручную нельзя');
   }
@@ -3264,6 +3435,16 @@ async function applyConsumableItem(
   const effect = cfg.effect;
   const nowMs = Date.now();
   const derived = deriveStats(record);
+
+  // v1.8: дневной лимит проверяется ДО эффекта, иначе игрок получил бы баф и
+  // только потом узнал, что лимит исчерпан. Счётчик живёт в stats jsonb и
+  // обнуляется сменой игровых суток (getGameDayKey).
+  const dailyLimit = consumableDailyLimit(itemKey);
+  if (dailyLimit > 0 && consumableUsesToday(record, itemKey, nowMs) >= dailyLimit) {
+    throw new Error(
+      `Лимит на сегодня: «${cfg.name}» можно применить ${dailyLimit} раз(а) в сутки — приходи после смены дня`
+    );
+  }
 
   if (effect.kind === 'energy') {
     const before = record.energy;
@@ -3326,6 +3507,33 @@ async function applyConsumableItem(
       type: 'success',
       title: `💉 ${cfg.name} заряжена`,
       message: `Следующий контракт получит +${Math.round(effect.successBonus * 100)}% к шансу успеха. Предмет спишется при запуске.`,
+    });
+    return;
+  }
+
+  if (effect.kind === 'regen') {
+    // Таймер только продлевается: два напитка подряд — это 30 минут +25%, а не
+    // +50%. Сам процент берётся из каталога (см. activeRegenBoostPct), поэтому
+    // перебалансировка не ломает уже выданные предметы.
+    const previousUntil = record.stats.regenBoostUntil ?? null;
+    const previousMs = Date.parse(String(previousUntil ?? ''));
+    const fromMs = Math.max(nowMs, Number.isFinite(previousMs) ? previousMs : 0);
+    const untilMs = fromMs + effect.durationSec * 1000;
+    record.stats.regenBoostUntil = new Date(untilMs).toISOString();
+    if (!(await consumeItemFromPlayer(record, mode, itemKey))) {
+      record.stats.regenBoostUntil = previousUntil;
+      throw new Error('Предмет не списался — попробуй ещё раз');
+    }
+    const usedToday = markConsumableUse(record, itemKey, nowMs);
+    const regenBefore = Math.round(derived.energyRegenPerSec * 60 * 10) / 10;
+    const regenAfter = Math.round(deriveStats(record, nowMs).energyRegenPerSec * 60 * 10) / 10;
+    const untilLabel = new Date(untilMs).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+    const limitLabel = dailyLimit > 0 ? ` Сегодня: ${usedToday} из ${dailyLimit}.` : '';
+    alerts.push({
+      id: crypto.randomUUID(),
+      type: 'success',
+      title: `🥤 ${cfg.name} применён`,
+      message: `${regenBoostLabel(effect.pctBoost)}: ${regenBefore} → ${regenAfter} CPU/мин до ${untilLabel}.${limitLabel}`,
     });
     return;
   }
