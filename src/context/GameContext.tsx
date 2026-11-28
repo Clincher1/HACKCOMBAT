@@ -21,7 +21,8 @@ import type {
   RetentionSnapshotPayload,
 } from '../../shared/types';
 import { ApiError, gameApi } from '../lib/api';
-import { getBaseTheme, type BaseThemeConfig, type BaseThemeKey } from '../../shared/themes.config';
+import { type BaseThemeConfig, type BaseThemeKey } from '../../shared/themes.config';
+import { getTheme } from '../../shared/theme.config';
 import { getBackdrop, type BackdropConfig } from '../../shared/backdrops.config';
 import { isWorldV2Enabled } from '../../shared/config';
 import type { WorldLocation } from '../../shared/world.config';
@@ -294,9 +295,11 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [player?.stats.locationId]
   );
 
+  // v1.7: оформление задаёт ТЕМА, а не набор переключателей skin/baseTheme.
+  // Пока тема одна (miami_desk) — вид прежний, но источник один.
   const baseTheme = useMemo<BaseThemeConfig>(
-    () => getBaseTheme(player?.stats.baseTheme),
-    [player?.stats.baseTheme]
+    () => getTheme(player?.stats.themeId).rendering,
+    [player?.stats.themeId]
   );
   const [loading, setLoading] = useState(true);
   const [initError, setInitError] = useState<string | null>(null);
@@ -1344,10 +1347,10 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [applyServerSync, pushClientAlert]
   );
 
-  // v3.6.1: палитра берётся из БАЗОВОЙ ТЕМЫ, а скин стола накладывается в сцене.
-  // Раньше переменные прибивались к скину: надел аватар — перекрасился весь UI.
+  // v1.7: палитра берётся из активной ТЕМЫ (stats.themeId), а скин стола —
+  // отдельный слой сцены. Тема — единая точка правды для цвета и характера UI.
   useEffect(() => {
-    const theme = getBaseTheme(player?.stats.baseTheme);
+    const theme = getTheme(player?.stats.themeId).rendering;
     const root = document.documentElement.style;
     root.setProperty('--cyber-cyan', theme.palette.cyan);
     root.setProperty('--cyber-magenta', theme.palette.magenta);
@@ -1370,14 +1373,14 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     root.setProperty('--ui-glow-1', hexToRgbTriplet(glow[0]));
     root.setProperty('--ui-glow-2', hexToRgbTriplet(glow[1]));
     document.body.dataset.theme = theme.key;
-  }, [player?.stats.baseTheme]);
+  }, [player?.stats.themeId]);
 
   // v3.6.5: скин интерфейса наконец красит интерфейс.
   // До этого палитра бралась только из базовой темы, и Amber Panels с друзьями
   // не делали НИЧЕГО: их фильтр применялся к арту стола в DeskScene.
   // Теперь UI-скин выставляет свои токены хрома, а сцена остаётся нетронутой.
   useEffect(() => {
-    const theme = getBaseTheme(player?.stats.baseTheme);
+    const theme = getTheme(player?.stats.themeId).rendering;
     const equipped = resolveEquippedSkins({
       equippedSkin: player?.equippedSkin,
       stats: player?.stats,

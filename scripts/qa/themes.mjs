@@ -1,13 +1,13 @@
 /**
- * HACKER KOMBAT — QA v3.6.1: базовые темы оформления.
+ * HACKER KOMBAT — QA v1.7: тема как единая сущность оформления.
  *
  * Что проверяем:
- *   1) обе темы бесплатные и переключаются (classic / femme);
- *   2) выбор темы сохраняется на сервере и приходит в /api/init;
- *   3) тема НЕ списывает Data/Crypto/Чипы и НЕ даёт бонусов к тапу
- *      (это косметика, а не pay-to-win);
- *   4) неизвестная тема отклоняется, а не «портит» сейв;
- *   5) скины продолжают надеваться поверх темы, тема от этого не слетает;
+ *   1) в игре ОДНА тема — miami_desk; переключателей и «миксов» больше нет:
+ *      любой set_theme сводит игрока к ней, мусорный ключ отклоняется;
+ *   2) тема приходит в /api/init и переживает перезагрузку;
+ *   3) тема НЕ списывает Data/Crypto/Чипы и НЕ даёт бонусов к тапу;
+ *   4) скины продолжают надеваться поверх темы, тема от этого не слетает;
+ *   5) контракт сущности: палитры, фон, звук тапа, unlocked_by;
  *   6) композиция фильтра сцены: классика = фильтр скина без изменений.
  *
  * Запуск (нужна собранная функция: npm run build):
@@ -43,6 +43,17 @@ esbuild.buildSync({
   logLevel: 'silent',
 });
 const themes = require(probePath);
+
+const themeProbePath = path.join(os.tmpdir(), `hk-theme-entity-probe-${process.pid}.cjs`);
+esbuild.buildSync({
+  entryPoints: [path.join(REPO, 'shared/theme.config.ts')],
+  outfile: themeProbePath,
+  bundle: true,
+  format: 'cjs',
+  platform: 'node',
+  logLevel: 'silent',
+});
+const themeCfg = require(themeProbePath);
 
 const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'hk-themes-'));
 process.chdir(sandbox);
@@ -119,20 +130,37 @@ const setTheme = (tgId, key) => call(tgId, 'skin', { action: 'set_theme', skinKe
   const TG = 930000001;
   let r = await call(TG, 'init');
   check('игрок создан', r.ok === true, r.player?.id);
-  check('по умолчанию темы нет (классика по фронту)', !r.player.stats.baseTheme, String(r.player.stats.baseTheme));
+  check(
+    'по умолчанию активна тема miami_desk',
+    r.player.stats.themeId === themeCfg.DEFAULT_THEME_ID,
+    r.player.stats.themeId
+  );
 
   const beforeCrypto = r.player.crypto;
   const beforeData = r.player.data;
   const beforeChips = r.player.chips;
   const beforeClickPower = r.player.derived.clickPower;
 
-  // ── 1. Включение женской темы ────────────────────────────────────────────
+  // ── 1. Переключателей больше нет: любая тема сводится к miami_desk ───────
   let res = await setTheme(TG, 'femme');
-  check('женская тема включается', res.ok === true, res.error ?? '');
-  check('тема сохранена на сервере', res.player?.stats?.baseTheme === 'femme', res.player?.stats?.baseTheme);
+  check('старый ключ темы принимается без ошибки', res.ok === true, res.error ?? '');
+  check(
+    'после выбора «femme» активна всё равно miami_desk',
+    res.player?.stats?.themeId === themeCfg.DEFAULT_THEME_ID,
+    res.player?.stats?.themeId
+  );
+  check(
+    'легаси-поле baseTheme сведено к дефолтному рендеру',
+    res.player?.stats?.baseTheme === 'classic',
+    res.player?.stats?.baseTheme
+  );
 
   r = await call(TG, 'init');
-  check('тема переживает перезагрузку', r.player.stats.baseTheme === 'femme', r.player.stats.baseTheme);
+  check(
+    'тема переживает перезагрузку',
+    r.player.stats.themeId === themeCfg.DEFAULT_THEME_ID,
+    r.player.stats.themeId
+  );
 
   // ── 2. Бесплатность и отсутствие pay-to-win ──────────────────────────────
   check('Crypto не списан', r.player.crypto === beforeCrypto, `${beforeCrypto} → ${r.player.crypto}`);
@@ -144,31 +172,73 @@ const setTheme = (tgId, key) => call(tgId, 'skin', { action: 'set_theme', skinKe
     `${beforeClickPower} → ${r.player.derived.clickPower}`
   );
 
-  // ── 3. Возврат к тёплой базе ─────────────────────────────────────────────
-  res = await setTheme(TG, 'classic');
-  check('тёплая база включается', res.ok === true && res.player?.stats?.baseTheme === 'classic');
-
-  // v5.0: прежняя кибер-классика стала отдельной темой «Неон-Сити».
-  // Сервер обязан принимать новый ключ и возвращать его в /init.
+  // ── 3. «Неон-Сити» больше не переключается ───────────────────────────────
   res = await setTheme(TG, 'neon');
-  check('тема «Неон-Сити» принимается сервером', res.ok === true, res.error ?? '');
+  check(
+    '«Неон-Сити» не становится активной темой',
+    res.ok === true && res.player?.stats?.themeId === themeCfg.DEFAULT_THEME_ID,
+    res.player?.stats?.themeId
+  );
   r = await call(TG, 'init');
-  check('«Неон-Сити» переживает reload', r.player.stats.baseTheme === 'neon', r.player.stats.baseTheme);
-  await setTheme(TG, 'classic');
+  check(
+    'после reload тема по-прежнему одна',
+    r.player.stats.themeId === themeCfg.DEFAULT_THEME_ID,
+    r.player.stats.themeId
+  );
 
-  // ── 4. Неизвестная тема ──────────────────────────────────────────────────
+  // ── 4. Мусорный ключ отклоняется и не портит сейв ────────────────────────
   const bad = await setTheme(TG, 'hacker_theme_9000');
-  check('неизвестная тема отклонена', bad.ok === false, bad.error ?? '');
+  check('мусорная тема отклонена', bad.ok === false, bad.error ?? '');
   r = await call(TG, 'init');
-  check('после ошибки тема не испорчена', r.player.stats.baseTheme === 'classic', r.player.stats.baseTheme);
+  check(
+    'после ошибки тема не испорчена',
+    r.player.stats.themeId === themeCfg.DEFAULT_THEME_ID,
+    r.player.stats.themeId
+  );
 
   // ── 5. Скин поверх темы ──────────────────────────────────────────────────
-  await setTheme(TG, 'femme');
   const skinRes = await call(TG, 'skin', { action: 'buy_or_equip', skinKey: 'default' });
   check('скин надевается поверх темы', skinRes.ok === true, skinRes.error ?? '');
   r = await call(TG, 'init');
-  check('тема не слетела от смены скина', r.player.stats.baseTheme === 'femme', r.player.stats.baseTheme);
+  check(
+    'тема не слетела от смены скина',
+    r.player.stats.themeId === themeCfg.DEFAULT_THEME_ID,
+    r.player.stats.themeId
+  );
   check('скин применился', r.player.equippedSkin === 'default', r.player.equippedSkin);
+
+  // ── 5b. Контракт сущности темы ───────────────────────────────────────────
+  const sole = themeCfg.THEMES[0];
+  check('в реестре ровно одна тема', themeCfg.THEMES.length === 1, themeCfg.THEMES.length);
+  check(
+    'единственная тема — miami_desk и она дефолтная',
+    sole.id === 'miami_desk' && themeCfg.DEFAULT_THEME_ID === 'miami_desk',
+    `${sole.id} / ${themeCfg.DEFAULT_THEME_ID}`
+  );
+  check(
+    'палитра: primary/secondary/accent заданы',
+    Boolean(sole.palettePrimary && sole.paletteSecondary && sole.paletteAccent),
+    `${sole.palettePrimary} ${sole.paletteSecondary} ${sole.paletteAccent}`
+  );
+  check(
+    'палитра темы не дублирует рендер, а выводится из него',
+    sole.palettePrimary === sole.rendering.palette.cyan &&
+      sole.paletteSecondary === sole.rendering.palette.magenta &&
+      sole.paletteAccent === sole.rendering.palette.purple
+  );
+  check('фон темы — эволюционирующий стол', sole.backgroundAsset === null, String(sole.backgroundAsset));
+  check('звук тапа задан', sole.soundTap === 'tap-default', sole.soundTap);
+  check(
+    'тема открыта по уровню 1',
+    sole.unlockedBy.type === 'level' && sole.unlockedBy.level === 1,
+    JSON.stringify(sole.unlockedBy)
+  );
+  check(
+    'неизвестный ключ сводится к дефолту',
+    themeCfg.getTheme('nope').id === 'miami_desk' && themeCfg.normalizeThemeId('nope') === 'miami_desk'
+  );
+  check('тема разблокирована на 1 уровне', themeCfg.isThemeUnlocked(sole, { level: 1 }) === true);
+  check('тема не открыта на нулевом уровне', themeCfg.isThemeUnlocked(sole, { level: 0 }) === false);
 
   // ── 6. Чистая функция композиции фильтра ─────────────────────────────────
   check('в конфиге три темы', themes.BASE_THEMES.length === 3, themes.BASE_THEMES.length);

@@ -246,27 +246,27 @@ check(
   hud.includes('data-qa="hud-currencies"') && !/currencies\.map\([\s\S]{0,400}<button/.test(hud)
 );
 const profileSource = read('src/pages/ProfilePage.tsx');
+const modalsSource = read('src/components/Modals.tsx');
 check(
-  'косметика: единственная дверь — HUD, пара с инвентарём',
-  hud.includes('data-qa="hud-skins"') &&
-    hud.includes('setSkinModalOpen(true)') &&
-    // кнопка идёт сразу за инвентарём, до бонуса и обучения
-    hud.indexOf('data-qa="hud-inventory"') < hud.indexOf('data-qa="hud-skins"') &&
-    hud.indexOf('data-qa="hud-skins"') < hud.indexOf('setDailyModalOpen(true)') &&
-    // дублей нет: в профиле кнопки скинов больше нет
-    !profileSource.includes('profile-skins') &&
-    !profileSource.includes('setSkinModalOpen')
+  'косметика: двери в HUD больше нет — оформление стало цельной темой',
+  !hud.includes('hud-skins') &&
+    !hud.includes('setSkinModalOpen') &&
+    !hud.includes('CosmeticsIcon') &&
+    // инвентарь остаётся отдельной дверью рядом с уровнем
+    hud.includes('data-qa="hud-inventory"') &&
+    // витрины деталей нет ни в модалках, ни в профиле
+    !modalsSource.includes('Кибер-Косметика') &&
+    !modalsSource.includes('SKINS_CONFIG') &&
+    !profileSource.includes('CollectionPanel') &&
+    !profileSource.includes('BackdropPicker')
 );
 check(
-  'косметика: кнопка — 44×44, глиф из хаба, aria-label, свечение токенами',
-  hud.includes('hud-glow--secondary') &&
-    hud.includes('<CosmeticsIcon') &&
-    hud.includes('aria-label="Кибер-Косметика"') &&
-    read('src/components/ui-icons.tsx').includes('Shirt as CosmeticsIcon') && (() => {
-      // 44 px = size-11; кнопка обязана жить на общем каркасе пары, а не своей вёрсткой
-      const shell = hud.match(/const HUD_GLOW_BUTTON =\s*\n?\s*'([^']+)'/);
-      return Boolean(shell) && /\bsize-11\b/.test(shell[1]);
-    })()
+  'косметика: категорий «Рамки / Аватары / Интерфейс» в UI больше нет',
+  !modalsSource.includes('SKIN_CATEGORIES') &&
+    !modalsSource.includes('skinFilter') &&
+    !modalsSource.includes('storeTab') &&
+    !/Ур\. \{skin\.requiredLevel\}/.test(modalsSource) &&
+    !fs.existsSync(path.join(REPO, 'src/components/ProfileFramesShop.tsx'))
 );
 check(
   'звук остался настройкой профиля',
@@ -313,51 +313,6 @@ check(
  *   2) «HACKER KOMBAT» — SVG с viewBox, обязан масштабироваться, а не обрезаться.
  */
 /**
- * Две модалки с карточками тем и разной геометрией — считаем каждую своей
- * моделью, иначе проверка «влезает» врёт (в #73 магазин мерили линейкой
- * онбординга, и «ВКЛЮЧЕНО» упиралось в край).
- *
- *   онбординг:  max-w-lg, оверлей p-3/sm:p-5, контент p-3.5/sm:p-5,
- *               сетка gap-1.5/sm:gap-2.5, карточка p-1.5/sm:p-3
- *   косметика:  max-w-md, оверлей p-4, контент p-3/sm:p-5,
- *               сетка gap-1/sm:gap-2, карточка p-1.5/sm:p-2.5
- */
-const THEME_CARD_MODELS = [
-  {
-    id: 'онбординг',
-    source: 'src/components/ThemeOnboardingModal.tsx',
-    modalMax: 512,
-    outer: [12, 20],
-    inner: [14, 20],
-    gap: [6, 10],
-    card: [6, 12],
-    pill: 'mt-2 w-full truncate rounded-md px-0.5 py-0.5 text-center text-[11px] font-bold tracking-tight',
-    labels: ['бесплатно', 'ВЫБРАНО', 'СОХРАНЯЮ'],
-  },
-  {
-    id: 'косметика',
-    source: 'src/components/Modals.tsx',
-    modalMax: 448,
-    outer: [16, 16],
-    inner: [12, 20],
-    gap: [4, 8],
-    card: [6, 10],
-    pill: 'mt-1.5 w-full truncate rounded-md px-0.5 py-0.5 text-center text-[11px] font-bold tracking-tight',
-    labels: ['бесплатно', 'ВКЛЮЧЕНО'],
-  },
-];
-
-/** Внутренняя ширина карточки темы в этой модалке (CSS-арифметика пиксель-в-пиксель). */
-function themeCardInner(model, viewport) {
-  const narrow = viewport < 640;
-  const pick = (pair) => (narrow ? pair[0] : pair[1]);
-  const modalW = Math.min(viewport, model.modalMax) - pick(model.outer) * 2;
-  const contentW = modalW - pick(model.inner) * 2;
-  const cardW = (contentW - pick(model.gap) * 2) / 3;
-  return cardW - pick(model.card) * 2;
-}
-
-/**
  * Ширина строки: консервативная оценка. Заглавные жирные глифы шире строчных
  * (0.72em против 0.62em), tracking-tight возвращает 0.025em на каждый зазор.
  */
@@ -367,90 +322,33 @@ const textWidth = (text, fontSize, letterSpacing = 0) => {
 };
 const TRACKING_TIGHT_EM = -0.025;
 
-const onboardingSource = read('src/components/ThemeOnboardingModal.tsx');
-const shopSource = read('src/components/Modals.tsx');
-const themeSources = { 'онбординг': onboardingSource, 'косметика': shopSource };
-
-const pillMissing = THEME_CARD_MODELS.filter(
-  (model) => !themeSources[model.id].includes(`data-qa="theme-price"`) || !themeSources[model.id].includes(model.pill)
+/**
+ * v1.7: витрины тем больше нет — оформление задаёт единственная тема
+ * (shared/theme.config.ts). Поэтому вместо линейки карточек проверяем, что
+ * фрагментных витрин действительно нет, а тема — единственный источник вида.
+ */
+const removedUi = [
+  'src/components/ThemeOnboardingModal.tsx',
+  'src/components/CollectionPanel.tsx',
+  'src/components/BackdropPicker.tsx',
+  'src/components/ProfileFramesShop.tsx',
+].filter((file) => fs.existsSync(path.join(REPO, file)));
+check('кастомизация: витрин деталей нет в дереве', removedUi.length === 0, removedUi.join(', '));
+const themeCfgSource = read('shared/theme.config.ts');
+check(
+  'тема: один конфиг на всё оформление (id, палитры, фон, звук, unlocked_by)',
+  themeCfgSource.includes("MIAMI_DESK_THEME_ID = 'miami_desk'") &&
+    themeCfgSource.includes('palettePrimary') &&
+    themeCfgSource.includes('paletteSecondary') &&
+    themeCfgSource.includes('paletteAccent') &&
+    themeCfgSource.includes('backgroundAsset') &&
+    themeCfgSource.includes('soundTap') &&
+    themeCfgSource.includes('unlockedBy')
 );
 check(
-  'темы: плашка цены — на всю ширину карточки в обеих модалках (не может срезаться справа)',
-  pillMissing.length === 0,
-  pillMissing.map((model) => model.id).join(', ')
-);
-check(
-  'темы: плашка не занимает узкую верхнюю строку с глифом',
-  (onboardingSource.match(/data-qa="theme-price"/g) ?? []).length === 1 &&
-    (shopSource.match(/data-qa="theme-price"/g) ?? []).length === 1 &&
-    !/justify-between gap-1">\s*<span className="text-\[20px\]/.test(onboardingSource) &&
-    !onboardingSource.includes('rounded-md bg-black/35 px-1.5 py-0.5 text-[11px] font-bold text-white/85')
-);
-
-const priceOverflow = [];
-for (const model of THEME_CARD_MODELS) {
-  for (const viewport of [320, 360, 390, 414]) {
-    const inner = themeCardInner(model, viewport);
-    for (const label of model.labels) {
-      // 11 px — минимальный размер шкалы; px-0.5 = 4 px горизонтальных отступов.
-      const width = textWidth(label, 11, TRACKING_TIGHT_EM * 11) + 4;
-      if (width > inner) {
-        priceOverflow.push(`${model.id} · ${label}@${viewport}: ${width.toFixed(1)} > ${inner.toFixed(1)}`);
-      }
-    }
-  }
-}
-const tightest = (() => {
-  let worst = { slack: Infinity };
-  for (const model of THEME_CARD_MODELS) {
-    for (const viewport of [320, 360, 390, 414]) {
-      const inner = themeCardInner(model, viewport);
-      for (const label of model.labels) {
-        const slack = inner - (textWidth(label, 11, TRACKING_TIGHT_EM * 11) + 4);
-        if (slack < worst.slack) worst = { slack, model: model.id, label, viewport };
-      }
-    }
-  }
-  return worst;
-})();
-check(
-  'темы: «бесплатно» / «ВЫБРАНО» / «ВКЛЮЧЕНО» влезают в карточку на 320–414 px',
-  priceOverflow.length === 0,
-  priceOverflow.join(' | ') || `минимальный запас ${tightest.slack.toFixed(1)} px (${tightest.label}@${tightest.viewport}, ${tightest.model})`
-);
-
-const logoMatch = onboardingSource.match(/viewBox="0 0 (\d+) (\d+)"/);
-const fontSizeMatches = (onboardingSource.match(/fontSize="(\d+(?:\.\d+)?)"/g) ?? []).map((m) => m.match(/[\d.]+/)[0]);
-const letterSpacingMatches = (onboardingSource.match(/letterSpacing="(\d+(?:\.\d+)?)"/g) ?? []).map((m) => m.match(/[\d.]+/)[0]);
-check(
-  'темы: логотип в превью — SVG с viewBox и w-full (масштабируется, а не обрезается)',
-  !!logoMatch &&
-    onboardingSource.includes('data-qa="theme-preview-logo"') &&
-    onboardingSource.includes('className="mx-auto block h-auto w-full"') &&
-    onboardingSource.includes('preserveAspectRatio="xMidYMid meet"') &&
-    !/text-\[20px\] font-black leading-none tracking/.test(onboardingSource)
-);
-const logoOverflow = [];
-if (logoMatch) {
-  const viewBoxWidth = Number(logoMatch[1]);
-  const lines = [
-    { text: 'HACKER', fontSize: Number(fontSizeMatches[0] ?? 0), letterSpacing: Number(letterSpacingMatches[0] ?? 0) },
-    { text: 'KOMBAT', fontSize: Number(fontSizeMatches[1] ?? 0), letterSpacing: Number(letterSpacingMatches[1] ?? 0) },
-  ];
-  for (const line of lines) {
-    // 0.72em на заглавную — запас под Russo One и системный фолбэк.
-    const width = line.text.length * line.fontSize * 0.72 + (line.text.length - 1) * line.letterSpacing;
-    if (width > viewBoxWidth) logoOverflow.push(`${line.text}: ${width.toFixed(1)} > ${viewBoxWidth}`);
-  }
-}
-check(
-  'темы: «HACKER KOMBAT» вписан в viewBox (не выходит за превью)',
-  !!logoMatch && logoOverflow.length === 0,
-  logoOverflow.join(' | ')
-);
-check(
-  'темы: превью логотипа обрезает по своей рамке, а не по краю карточки',
-  /mt-4 min-w-0 overflow-hidden rounded-xl border border-white\/15 bg-black\/25/.test(onboardingSource)
+  'тема: клиент берёт палитру из темы, а не из переключателя baseTheme',
+  read('src/context/GameContext.tsx').includes('getTheme(player?.stats.themeId)') &&
+    !read('src/context/GameContext.tsx').includes('getBaseTheme(player?.stats.baseTheme)')
 );
 
 // ── H. Инвентарь: заметная кнопка и экран-заготовка ────────────────────────
@@ -704,18 +602,10 @@ check(
   `фолбэк ${ALERT_FALLBACK} px ≥ модели ${HUD_HEIGHT_MODEL} px`
 );
 
-// R5. Капля больше не изображает «Кибер-Косметику» рядом с молнией CPU.
+// R5. Косметики в HUD больше нет: оформление — одна цельная тема (v1.7).
 check(
-  'R5: у косметики отличимый от заряда глиф (футболка вместо капли)',
-  !iconsMarkup.includes('Droplet') &&
-    /Shirt as CosmeticsIcon/.test(iconsMarkup) &&
-    hudSource.includes('<CosmeticsIcon') &&
-    hudSource.includes('aria-label="Кибер-Косметика"') &&
-    hudSource.includes('data-qa="hud-skins"')
-);
-check(
-  'R5: aria-label и data-qa кнопки косметики не изменились',
-  hudSource.includes('aria-label="Кибер-Косметика"') && hudSource.includes('data-qa="hud-skins"')
+  'R5: HUD без кнопки косметики и без её глифа',
+  !hudSource.includes('hud-skins') && !hudSource.includes('CosmeticsIcon') && !hudSource.includes('Кибер-Косметика')
 );
 
 // R6. На десктопе сетка занимает ширину модала, а не левую треть.

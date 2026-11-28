@@ -7,7 +7,7 @@ import { LollipopBadge } from './LollipopBadge';
 import { useGame } from '../context/GameContext';
 import { formatCompact } from '../lib/format';
 import { withAlpha } from '../lib/colors';
-import { AvatarFallbackIcon, ChipsIcon, CosmeticsIcon, CryptoIcon, DataIcon, LocationIcon, PackageIcon, RepIcon } from './ui-icons';
+import { AvatarFallbackIcon, ChipsIcon, CryptoIcon, DataIcon, LocationIcon, PackageIcon, RepIcon } from './ui-icons';
 
 /**
  * v1.1: экран инвентаря — ленивый чанк. Внутри ModalFrame и framer-motion,
@@ -51,7 +51,6 @@ export const TopHud: React.FC = () => {
     gameplayV3,
     contractIncomePerHour,
     setDailyModalOpen,
-    setSkinModalOpen,
     openTutorial,
     tutorialUnseen,
     nowMs,
@@ -210,19 +209,9 @@ export const TopHud: React.FC = () => {
               <PackageIcon className="h-4 w-4" />
               <span className="hud-glow__dot" aria-hidden="true" />
             </button>
-            {/* v1.2: косметика — только здесь, парой с инвентарём. Кнопка из
-                профиля убрана: в косметику теперь ровно одна дверь, рядом с
-                уровнем. Модалка «Кибер-Косметика» живёт в ленивом чанке
-                ModalsAndOverlays, здесь только 44×44 и глиф. */}
-            <button
-              type="button"
-              onClick={() => setSkinModalOpen(true)}
-              data-qa="hud-skins"
-              aria-label="Кибер-Косметика"
-              className={`${HUD_GLOW_BUTTON} hud-glow--secondary text-[var(--ui-secondary)]`}
-            >
-              <CosmeticsIcon className="h-4 w-4" />
-            </button>
+            {/* v1.7: двери в косметику в HUD больше нет. Оформление — цельная
+                тема, а не набор деталей: пока тема одна, выбирать нечего, и
+                лишняя кнопка в HUD была бы шумом. Инвентарь остаётся. */}
             <button
               type="button"
               onClick={() => setDailyModalOpen(true)}

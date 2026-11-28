@@ -590,6 +590,12 @@ export interface PlayerProgressStats {
   equippedProfileFrameExpiresAt?: string | null;
   /** v3.6.1: выбранная базовая тема оформления (classic | femme). */
   baseTheme?: string;
+  /**
+   * v1.7: активная тема оформления (см. shared/theme.config.ts). Пока в игре
+   * одна тема — `miami_desk`; поле нужно, чтобы будущие темы включались цельно
+   * и без миграций (лежит в jsonb stats).
+   */
+  themeId?: string;
   /** v4.1: выбранный «вид из окна» (см. shared/backdrops.config.ts). */
   deskBackdrop?: string;
   /**

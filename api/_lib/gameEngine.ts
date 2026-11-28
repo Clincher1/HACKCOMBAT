@@ -114,6 +114,7 @@ import {
 } from '../../shared/pets.config';
 import { SKINS_CONFIG } from '../../shared/skins.config';
 import { BASE_THEMES } from '../../shared/themes.config';
+import { DEFAULT_THEME_ID, THEMES, normalizeThemeId } from '../../shared/theme.config';
 import {
   DAILY_TASKS_PER_DAY,
   getDailyTaskDefinition,
@@ -794,6 +795,9 @@ function normalizeStats(raw: unknown): PlayerProgressStats {
     baseTheme: BASE_THEMES.some((theme) => theme.key === src.baseTheme)
       ? (src.baseTheme as (typeof BASE_THEMES)[number]['key'])
       : undefined,
+    // v1.7: тема — единая сущность оформления. Битый или устаревший ключ
+    // сводится к дефолтной теме, чтобы игрок никогда не оставался без стиля.
+    themeId: normalizeThemeId(src.themeId),
     // v4.1: только известные ключи фона — иначе старый/битый jsonb включит пустую сцену.
     deskBackdrop: isBackdropKey(src.deskBackdrop) ? src.deskBackdrop : undefined,
     // v3.6.5: слоты интерфейса и аватара. Храним только известные ключи нужной
@@ -5387,19 +5391,21 @@ export async function handleSkinAction(
     // v3.6.1: выбор бесплатной базовой темы. Это косметика, поэтому ни Data,
     // ни Crypto не списываются — но и бонусов к тапу тема не даёт.
     if (action === 'set_theme') {
-      const theme = BASE_THEMES.find((t) => t.key === skinKey);
-      if (!theme) {
+      // v1.7: оформление — цельная тема, а не набор переключателей. Пока тема
+      // одна, любой ручной вызов возвращает игрока к ней: «миксов» палитр и
+      // фонов больше не существует даже через прямой запрос к API.
+      // Старые ключи базовых тем принимаем (у игроков в кэше страница со старым
+      // клиентом), но сводим к дефолту; мусорные — отклоняем, чтобы не молчать.
+      if (!THEMES.some((theme) => theme.id === skinKey) && !BASE_THEMES.some((theme) => theme.key === skinKey)) {
         throw new Error('Тема не найдена');
       }
-      if (!theme.free) {
-        throw new Error('Эта тема пока недоступна');
-      }
-      record.stats.baseTheme = theme.key;
+      record.stats.baseTheme = 'classic';
+      record.stats.themeId = DEFAULT_THEME_ID;
       alerts.push({
         id: crypto.randomUUID(),
-        type: 'success',
-        title: `${theme.glyph} Тема «${theme.name}» включена`,
-        message: 'Оформление интерфейса обновлено. Скины по-прежнему накладываются сверху.',
+        type: 'info',
+        title: 'Тема «Miami Desk» включена',
+        message: 'Оформление — одно целое. Новые темы появятся как трофеи, а не как набор переключателей.',
       });
       await commitPurchaseAtomic(record, mode, atomicExpected, 'player');
       return buildResponse(record, mode, alerts, 0, 0, appliedClicks);
