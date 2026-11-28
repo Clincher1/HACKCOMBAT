@@ -786,10 +786,12 @@ async function call(tgId, route, body = undefined) {
     storyPageSrc.includes("from '../../shared/story.config'") &&
       storyPageSrc.includes("from '../../shared/events.config'")
   );
-  const collectionSrc = fs.readFileSync(path.join(REPO, 'src/components/CollectionPanel.tsx'), 'utf8');
+  // v1.7: витрина коллекции убрана вместе с фрагментной кастомизацией, но
+  // реплики NPC остаются данными конфига — их читает сюжет, а не удалённый UI.
   check(
-    'реплика NPC в коллекции приходит из конфига, а не из кода',
-    collectionSrc.includes('line: npc.quote') && collectionSrc.includes('data-qa="collection-npc-line"')
+    'витрины коллекции нет, реплики NPC живут в конфиге команды',
+    !fs.existsSync(path.join(REPO, 'src/components/CollectionPanel.tsx')) &&
+      fs.readFileSync(path.join(REPO, 'shared/team.config.ts'), 'utf8').includes('quote:')
   );
   const teamSrc = fs.readFileSync(path.join(REPO, 'shared/team.config.ts'), 'utf8');
   check(

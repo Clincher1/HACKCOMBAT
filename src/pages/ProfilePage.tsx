@@ -6,8 +6,6 @@ import {
   PUBLIC_ACHIEVEMENTS_COUNT,
 } from '../../shared/achievements.config';
 import { AchievementsPanel } from '../components/AchievementsPanel';
-import { CollectionPanel } from '../components/CollectionPanel';
-import { BackdropPicker } from '../components/BackdropPicker';
 import { InventoryPanel } from '../components/InventoryPanel';
 import { DonateCard } from '../components/DonateCard';
 import { ReferralCard } from '../components/ReferralCard';
@@ -701,8 +699,6 @@ export const ProfilePage: React.FC = () => {
         <AchievementsPanel />
       ) : tab === 'collection' ? (
         <>
-          <BackdropPicker />
-          <CollectionPanel />
         </>
       ) : (
         <InventoryPanel />
