@@ -86,6 +86,9 @@ export const gameApi = {
   /** v1.6: забрать награду за цель дня. Клиент знает только индекс на доске. */
   claimDailyGoal: (goalIndex: number, clicks = 0) =>
     apiRequest<ApiSyncResponse>('/api/daily-goals', 'POST', { action: 'claim', goalIndex, clicks }),
+  /** v2.0: забрать награду за недельную цель. Клиент знает только индекс доски. */
+  claimWeeklyGoal: (goalIndex: number, clicks = 0) =>
+    apiRequest<ApiSyncResponse>('/api/weekly-goals', 'POST', { action: 'claim', goalIndex, clicks }),
   /** v1.9: купить бустер дня. Клиент знает только ключ — цену считает сервер. */
   buyBooster: (boosterKey: string, clicks = 0) =>
     apiRequest<ApiSyncResponse>('/api/boosters', 'POST', { action: 'buy', boosterKey, clicks }),

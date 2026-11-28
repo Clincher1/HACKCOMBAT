@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { getGameDayBoundsMs } from '../../shared/mechanics';
 import { BoosterShopSection } from '../components/BoosterShopSection';
 import { DailyGoalsSection } from '../components/DailyGoalsSection';
+import { WeeklyGoalsSection } from '../components/WeeklyGoalsSection';
 import { QuestCard } from '../components/QuestCard';
 import { useGame } from '../context/GameContext';
 import { formatCountdown } from '../lib/format';
@@ -11,8 +12,9 @@ import { isLollipopActive } from '../../shared/season.config';
 import { buildQuestSections, type Quest, type QuestSection } from '../lib/quests';
 
 /**
- * Экран «Задания» (v6.0) — три секции, один тип карточки (v1.9 добавил
- * «Магазин дня» под целями: та же карточка, отдельной вкладки нет).
+ * Экран «Задания» (v6.0) — три секции, один тип карточки. Порядок петель:
+ * цели дня → магазин дня (v1.9) → недельные (v2.0). Новых вкладок и плиток нет:
+ * все три блока живут в той же колонке заданий.
  *
  * Производительность:
  *   • секции собираются из PlayerState через `useMemo` — данные заданий не
@@ -173,6 +175,10 @@ export const TasksPage: React.FC = () => {
       {/* v1.9 (пакет D): «Магазин дня» — ровно под целями дня, без новой плитки
           на столе и без вкладок: та же колонка заданий, тот же тип карточки. */}
       <BoosterShopSection />
+
+      {/* v2.0 (пакет E): недельные — под магазином. Петли выстроены от самой
+          быстрой к самой медленной, а новая секция не сдвигает привычный D. */}
+      <WeeklyGoalsSection />
 
       {sections.map((section) => (
         <MemoSection

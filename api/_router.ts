@@ -6,6 +6,7 @@ import click from './_routes/click';
 import contracts from './_routes/contracts';
 import daily from './_routes/daily';
 import dailyGoals from './_routes/daily-goals';
+import weeklyGoals from './_routes/weekly-goals';
 import dailyIncident from './_routes/daily-incident';
 import dailyTasks from './_routes/daily-tasks';
 import donate from './_routes/donate';
@@ -50,6 +51,7 @@ const routes: Record<string, Handler> = {
   contracts,
   daily,
   'daily-goals': dailyGoals,
+  'weekly-goals': weeklyGoals,
   'daily-incident': dailyIncident,
   'daily-tasks': dailyTasks,
   donate,

@@ -120,6 +120,8 @@ export interface GameContextValue {
   claimDailyTask: (taskKey: string) => Promise<void>;
   /** v1.6: забрать награду за цель дня по её индексу на доске (0–2). */
   claimDailyGoal: (goalIndex: number) => Promise<void>;
+  /** v2.0 (пакет E): сбор награды за недельную цель — по индексу доски. */
+  claimWeeklyGoal: (goalIndex: number) => Promise<void>;
   /**
    * Оптимистичные заборы наград: id (`daily:<key>`, `season:<action>`) уже
    * отмечены как полученные в UI, ответ сервера ещё летит. Нужен карточкам
@@ -1111,6 +1113,18 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 
   /**
+   * v2.0: сбор недельной цели. Ключ дедупликации отделён от дневного, чтобы
+   * «Забрать» на недельной карточке не блокировало дневную с тем же индексом.
+   */
+  const claimWeeklyGoal = useCallback(
+    (goalIndex: number) =>
+      runClaim(`weekly-goal:${goalIndex}`, `weekly-goal:claim:${goalIndex}`, (clicks) =>
+        gameApi.claimWeeklyGoal(goalIndex, clicks)
+      ),
+    [runClaim]
+  );
+
+  /**
    * Взлому нужен ответ сервера (seed сессии и подтверждённый итог), а обычный
    * runAction возвращает только void. Это отдельный минимальный путь с той же
    * дисциплиной: дедупликация по ключу, busyKey, применение синка и алерт при
@@ -1606,6 +1620,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       resolveDailyIncident,
       claimDailyTask,
       claimDailyGoal,
+      claimWeeklyGoal,
       claimContract,
       activateLollipop,
       startHack,
