@@ -173,7 +173,11 @@ export const LEVEL_ITEM_RARE_WEIGHT = 20;
  * Источник дропа. `daily` (v1.6) — гарантированный предмет за полный сбор трёх
  * целей дня; расширение CHECK в таблице `item_drops` делает миграция 023.
  */
-export type ItemDropSource = 'hack' | 'mission' | 'level' | 'daily';
+/**
+ * Источник дропа. Каждый источник — отдельная строка в журнале item_drops и
+ * свой CHECK в БД (022 → 023 `daily` → 024 `weekly`).
+ */
+export type ItemDropSource = 'hack' | 'mission' | 'level' | 'daily' | 'weekly';
 
 /**
  * Редкость по весам. rng подставляется в тестах (засеянный генератор),

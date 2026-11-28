@@ -132,6 +132,16 @@ import {
   type DailyGoalKind,
 } from '../../shared/dailyGoals.config';
 import {
+  WEEKLY_GOALS_PER_WEEK,
+  WEEKLY_GOALS_VERSION,
+  WEEKLY_TROPHY_GOALS,
+  buildWeeklyGoalsBoard,
+  getGameWeekKey,
+  getWeeklyGoalDefinition,
+  getWeeklyGoalReward,
+  isWeeklyGoalKey,
+} from '../../shared/weeklyGoals.config';
+import {
   LOLLIPOP_BOOST_MS,
   canActivateLollipop,
   isLollipopActive,
@@ -207,6 +217,8 @@ import type {
   ApiSyncResponse,
   BoosterDayState,
   BoosterDefinition,
+  WeeklyGoalKey,
+  WeeklyGoalsState,
   ConsumableUsageState,
   ContractState,
   HackSessionState,
@@ -778,6 +790,13 @@ function normalizeStats(raw: unknown): PlayerProgressStats {
     // v1.6: доска целей дня. Старый сейв без поля читается как undefined и
     // получает свежую доску в syncTimeAndRules — миграция данных не нужна.
     dailyGoals: normalizeDailyGoalsState(src.dailyGoals),
+    // v2.0 (пакет E): та же дисциплина белого списка — не перечислишь, поле
+    // молча потеряется на сейве, и недельная доска начнёт пересоздаваться.
+    weeklyGoals: normalizeWeeklyGoalsState(src.weeklyGoals) ?? undefined,
+    weeklyGoalsDone: Math.max(
+      0,
+      Math.min(WEEKLY_TROPHY_GOALS, Math.floor(safeNonNeg(src.weeklyGoalsDone, 0)))
+    ),
     contracts: normalizeContractState(src.contracts),
     hackSession: normalizeHackSession(src.hackSession),
     lollipop: normalizeLollipopState(src.lollipop),
@@ -916,6 +935,51 @@ function normalizeBoosterDay(raw: unknown): BoosterDayState | null {
     Math.max(Object.keys(byKey).length, Math.floor(safeNonNeg(src.purchases, 0)))
   );
   return { dayKey, purchases, byKey };
+}
+
+/**
+ * v2.0 (пакет E): недельная доска из jsonb.
+ *
+ * Битое состояние не должно ни «залипать» на чужой неделе, ни надувать прогресс:
+ * ключи только из конфига, progress в границах таргета, дни «серии» — уникальные
+ * игровые даты. Невалидная доска возвращается как null и будет пересоздана
+ * ensureWeeklyGoals на ближайшем синке.
+ */
+function normalizeWeeklyGoalsState(raw: unknown): WeeklyGoalsState | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const src = raw as { version?: unknown; weekKey?: unknown; goals?: unknown };
+  if (Math.floor(Number(src.version)) !== WEEKLY_GOALS_VERSION) return null;
+  const weekKey = typeof src.weekKey === 'string' ? src.weekKey.trim() : '';
+  if (!/^\d{4}-W\d{2}$/.test(weekKey)) return null;
+  if (!Array.isArray(src.goals) || src.goals.length !== WEEKLY_GOALS_PER_WEEK) return null;
+
+  const goals: WeeklyGoalsState['goals'] = [];
+  for (const item of src.goals) {
+    if (!item || typeof item !== 'object') return null;
+    const goal = item as { key?: unknown; target?: unknown; progress?: unknown; claimed?: unknown; days?: unknown };
+    if (!isWeeklyGoalKey(goal.key)) return null;
+    const target = Math.max(1, Math.floor(safeNonNeg(goal.target, 0)));
+    const progress = Math.max(0, Math.min(target, Math.floor(safeNonNeg(goal.progress, 0))));
+    const days = goal.key === 'active_days' ? normalizeWeeklyDays(goal.days) : undefined;
+    goals.push({
+      key: goal.key,
+      target,
+      progress: days ? Math.min(target, days.length) : progress,
+      claimed: goal.claimed === true,
+      ...(days ? { days } : {}),
+    });
+  }
+  if (new Set(goals.map((goal) => goal.key)).size !== WEEKLY_GOALS_PER_WEEK) return null;
+  return { version: WEEKLY_GOALS_VERSION, weekKey, goals };
+}
+
+/** Уникальные игровые дни в стабильном порядке: битые значения выбрасываем. */
+function normalizeWeeklyDays(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const days = raw
+    .filter((day): day is string => typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day))
+    .slice(0, 7);
+  return Array.from(new Set(days)).sort();
 }
 
 /**
@@ -1218,7 +1282,9 @@ function buildItemDropAlert(itemKey: string, source: ItemDropSource): GameAlert 
         ? 'за контракт'
         : source === 'daily'
           ? 'за полный сбор целей дня'
-          : 'за взлом';
+          : source === 'weekly'
+            ? 'за полный сбор недели'
+            : 'за взлом';
   return {
     id: crypto.randomUUID(),
     type: 'success',
@@ -1563,6 +1629,95 @@ function ensureDailyGoals(
   return state;
 }
 
+/**
+ * Недельная доска (v2.0, пакет E).
+ *
+ * Смена weekKey (понедельник 00:00 UTC+3) — единственный триггер пересборки:
+ * прогресс и отметки claimed обнуляются, недоделанное не переносится. Таргеты
+ * фиксируются при создании доски, чтобы рост уровня среди недели не удорожал
+ * уже начатую цель.
+ */
+function ensureWeeklyGoals(
+  record: StoredPlayerRecord,
+  weekKey: string = getGameWeekKey(),
+  level: number = deriveStats(record).level
+): WeeklyGoalsState {
+  const current = record.stats.weeklyGoals;
+  const valid =
+    current !== undefined &&
+    current.version === WEEKLY_GOALS_VERSION &&
+    current.weekKey === weekKey &&
+    current.goals.length === WEEKLY_GOALS_PER_WEEK &&
+    current.goals.every((goal) => isWeeklyGoalKey(goal.key)) &&
+    new Set(current.goals.map((goal) => goal.key)).size === WEEKLY_GOALS_PER_WEEK;
+
+  if (!valid) {
+    record.stats.weeklyGoals = {
+      version: WEEKLY_GOALS_VERSION,
+      weekKey,
+      goals: buildWeeklyGoalsBoard(level),
+    };
+  }
+
+  const state = record.stats.weeklyGoals;
+  if (!state) throw new Error('Не удалось подготовить недельные задания');
+  for (const goal of state.goals) {
+    goal.target = Math.max(1, Math.floor(goal.target));
+    if (goal.key === 'active_days') {
+      goal.days = normalizeWeeklyDays(goal.days);
+      goal.progress = Math.min(goal.target, goal.days.length);
+    } else {
+      goal.progress = Math.max(0, Math.min(goal.target, Math.floor(Number(goal.progress) || 0)));
+      delete goal.days;
+    }
+    goal.claimed = goal.claimed === true;
+  }
+  return state;
+}
+
+/**
+ * Прогресс недельной цели. Как и у целей дня, вызывается только из серверных
+ * хендлеров после проверки действия; забранная цель прогресс не двигает.
+ */
+function incrementWeeklyGoalProgress(
+  record: StoredPlayerRecord,
+  kind: WeeklyGoalKey,
+  amount: number
+): void {
+  const state = record.stats.weeklyGoals;
+  if (!state) return;
+  const step = Math.floor(Number(amount));
+  if (!Number.isFinite(step) || step <= 0) return;
+  for (const goal of state.goals) {
+    if (goal.key !== kind || goal.claimed) continue;
+    if (kind === 'active_days') continue; // у серии прогресс = число дней, не сумма
+    goal.progress = Math.min(goal.target, Math.max(0, goal.progress) + step);
+  }
+}
+
+/**
+ * «Активный день» для цели-серии: один день засчитывается один раз, независимо
+ * от того, сколько действий игрок сделал. День берём по игровым суткам (UTC+3) —
+ * тем же ключом, что и у всей остальной дневной экономики.
+ */
+function markWeeklyActiveDay(record: StoredPlayerRecord, nowMs: number = Date.now()): void {
+  const state = record.stats.weeklyGoals;
+  if (!state) return;
+  const goal = state.goals.find((item) => item.key === 'active_days');
+  if (!goal || goal.claimed) return;
+  const dayKey = getGameDayKey(nowMs);
+  const days = normalizeWeeklyDays(goal.days);
+  if (days.includes(dayKey)) {
+    goal.days = days;
+    goal.progress = Math.min(goal.target, days.length);
+    return;
+  }
+  // Больше семи дней в неделе не бывает: лишние ключи от битого jsonb не копим.
+  days.push(dayKey);
+  goal.days = Array.from(new Set(days)).sort().slice(-7);
+  goal.progress = Math.min(goal.target, goal.days.length);
+}
+
 function createSeasonEventState(weekKey: string): SeasonEventState {
   return {
     version: 2,
@@ -1741,6 +1896,8 @@ function incrementDailyGoalProgress(
   if (!state) return;
   const step = Math.floor(Number(amount));
   if (!Number.isFinite(step) || step <= 0) return;
+  // v2.0: эти же вызовы — доказательство активности дня для недельной «серии».
+  markWeeklyActiveDay(record);
   for (const goal of state.goals) {
     if (goal.key !== kind || goal.claimed) continue;
     goal.progress = Math.min(goal.target, Math.max(0, goal.progress) + step);
@@ -2877,6 +3034,8 @@ async function syncTimeAndRules(
   // Цели дня (v1.6) — отдельная система на UTC-сутках: своя доска из трёх
   // целей и ручной сбор. Смена даты пересобирает её, всё остальное не трогает.
   ensureDailyGoals(record, getUtcDayKey(nowMs));
+  // v2.0: недельная доска пересоздаётся на смене weekKey (понедельник, UTC+3).
+  ensureWeeklyGoals(record, getGameWeekKey(nowMs));
   // Один короткий киберинцидент в сутки добавляет выбор, но не новую валюту
   // и не обязательный гринд. Сценарий фиксируется сервером до смены дня.
   ensureDailyIncident(record.stats, record.tgId, nowDayKey);
@@ -4611,7 +4770,11 @@ export async function handleMissionAction(
     incrementContractProgress(record, 'mission_complete', 1);
     incrementContractProgress(record, 'heat', heatGain);
     // Цели дня: контракт засчитывается только чистым успехом, Data — по факту.
-    if (outcome === 'success') incrementDailyGoalProgress(record, 'contracts', 1);
+    if (outcome === 'success') {
+      incrementDailyGoalProgress(record, 'contracts', 1);
+      // v2.0: недельная цель «Закрыть контракты» — только успешный исход.
+      incrementWeeklyGoalProgress(record, 'contracts', 1);
+    }
     incrementDailyGoalProgress(record, 'data', dataGain);
     incrementSeasonEventProgress(record, 'mission_complete', 1);
 
@@ -5083,6 +5246,203 @@ export async function handleDailyGoalAction(
     }
 
     pushAlerts(grantedKey);
+    return buildResponse(record, mode, alerts, 0, 0, appliedClicks);
+  });
+}
+
+/** Ошибки RPC claim_weekly_goal → человеческий текст для клиента. */
+function describeWeeklyGoalClaimError(message: string): string {
+  if (message.includes('WEEKLY_GOAL_ALREADY_CLAIMED')) return 'Награда за эту цель уже получена';
+  if (message.includes('WEEKLY_GOAL_NOT_READY')) return 'Цель ещё не выполнена';
+  if (message.includes('WEEKLY_GOAL_WEEK_CHANGED')) return 'Неделя сменилась — доска обновилась, обнови экран';
+  if (message.includes('WEEKLY_GOAL_NO_BOARD')) return 'Недельная доска ещё не создана — обнови экран';
+  if (message.includes('WEEKLY_GOAL_INDEX')) return 'Такой цели нет на этой неделе';
+  if (message.includes('WEEKLY_GOAL_REWARD')) return 'Недельные задания: некорректная награда';
+  if (message.includes('GRANT_ITEM_INVALID_SOURCE')) {
+    return 'Предмет не выдан: источник не разрешён (нужна миграция 024)';
+  }
+  return `Недельные задания: ${message}`;
+}
+
+/**
+ * v2.0 (пакет E): сбор награды за недельную цель.
+ *
+ * Атомарность держит RPC `claim_weekly_goal` (миграция 024): в одной транзакции
+ * проверяются неделя, готовность и отметка claimed, начисляются Chips/Crypto,
+ * выдаётся предмет за полный сбор и инкрементится накопительный счётчик трофея —
+ * на 10-м задании в той же транзакции выдаётся крипто-чип (если его ещё нет).
+ *
+ * Порядок как у целей дня: обычное сохранение идёт ДО RPC, после успешного RPC
+ * запись из памяти не делается — иначе полный снимок stats откатил бы claimed.
+ */
+export async function handleWeeklyGoalAction(
+  user: VerifiedTelegramUser,
+  goalIndex: number,
+  pendingClicks = 0
+): Promise<ApiSyncResponse> {
+  return withPlayerLock(user.tgId, async () => {
+    const { record, mode } = await loadPlayerRecord(user);
+    const alerts: GameAlert[] = [];
+    await syncTimeAndRules(record, mode, alerts);
+
+    const appliedClicks = await applyPendingClicks(record, mode, pendingClicks, 20);
+    await savePlayerCore(record, mode);
+
+    const weekKey = getGameWeekKey();
+    const state = ensureWeeklyGoals(record, weekKey);
+    if (!Number.isInteger(goalIndex) || goalIndex < 0 || goalIndex >= state.goals.length) {
+      throw new Error('Такой цели нет на этой неделе');
+    }
+    const goal = state.goals[goalIndex];
+    if (goal.claimed) throw new Error('Награда за эту цель уже получена');
+    if (goal.progress < goal.target) {
+      throw new Error(`Цель ещё не выполнена: ${goal.progress}/${goal.target}`);
+    }
+
+    const reward = getWeeklyGoalReward(goal.key);
+    const definition = getWeeklyGoalDefinition(goal.key);
+    // Полный сбор = все остальные цели недели уже забраны.
+    const fullCollect = state.goals.every((other, index) => index === goalIndex || other.claimed);
+    const item = fullCollect ? rollDailyFullSetItem() : null;
+    const nowIso = new Date().toISOString();
+
+    const doneBefore = Math.max(0, Math.min(WEEKLY_TROPHY_GOALS, Math.floor(safeNonNeg(record.stats.weeklyGoalsDone, 0))));
+    const doneAfter = Math.min(WEEKLY_TROPHY_GOALS, doneBefore + 1);
+    // Трофей выдаём только на 10-м задании и только если чипа ещё нет: дубликат
+    // бесполезен, а «второй экземпляр» ломал бы правило одного пассива.
+    const trophyPending =
+      doneAfter >= WEEKLY_TROPHY_GOALS && getItemQty(record, CRYPTO_CHIP_ITEM_KEY) === 0;
+
+    const pushAlerts = (grantedItemKey: string | null, trophyKey: string | null): void => {
+      alerts.push({
+        id: crypto.randomUUID(),
+        type: 'success',
+        title: 'Недельная цель закрыта',
+        message:
+          `«${definition?.title ?? goal.key}» · +${reward.chips} Чипов и +${reward.crypto} Crypto. ` +
+          `Заданий за всё время: ${doneAfter}/${WEEKLY_TROPHY_GOALS}.`,
+      });
+      if (grantedItemKey) alerts.push(buildItemDropAlert(grantedItemKey, 'weekly'));
+      if (trophyKey) {
+        alerts.push({
+          id: crypto.randomUUID(),
+          type: 'achievement',
+          title: '🏆 Трофей: крипто-чип',
+          message: `${WEEKLY_TROPHY_GOALS} недельных заданий собрано — пассив +5% к двойному роллу теперь твой.`,
+        });
+      }
+    };
+
+    if (mode === 'memory-fallback') {
+      // Локальный режим: тот же контракт в одном процессе под withPlayerLock.
+      //
+      // Атомарность здесь держим откатом снимка: если выдача предмета упадёт
+      // (например, инвентарь забит под 12 слотов), Chips/Crypto и отметка
+      // claimed возвращаются как были. В Supabase то же самое делает RPC 024 —
+      // но локальный режим обязан вести себя так же, иначе QA «атомарность»
+      // проверял бы другую механику, чем прод.
+      const before = {
+        chips: record.chips,
+        crypto: record.crypto,
+        done: record.stats.weeklyGoalsDone,
+        claimed: goal.claimed,
+        items: { ...(record.items ?? {}) },
+        hasNewItems: record.stats.hasNewItems,
+      };
+      let grantedKey: string | null = null;
+      let trophyKey: string | null = null;
+      try {
+        goal.claimed = true;
+        record.chips = Math.max(0, Math.floor(safeNonNeg(record.chips, 0)) + reward.chips);
+        record.crypto = Math.max(0, Math.floor(safeNonNeg(record.crypto, 0)) + reward.crypto);
+        record.stats.weeklyGoalsDone = doneAfter;
+        if (item) {
+          await grantItemToPlayer(record, mode, item.key, 'weekly', 'full_collect');
+          record.stats.hasNewItems = true;
+          grantedKey = item.key;
+        }
+        if (trophyPending) {
+          await grantItemToPlayer(record, mode, CRYPTO_CHIP_ITEM_KEY, 'weekly', 'trophy_10_weekly');
+          record.stats.hasNewItems = true;
+          trophyKey = CRYPTO_CHIP_ITEM_KEY;
+        }
+      } catch (err) {
+        record.chips = before.chips;
+        record.crypto = before.crypto;
+        record.stats.weeklyGoalsDone = before.done;
+        goal.claimed = before.claimed;
+        record.items = before.items;
+        record.stats.hasNewItems = before.hasNewItems;
+        throw err;
+      }
+      pushAlerts(grantedKey, trophyKey);
+      await savePlayerCore(record, mode);
+      return buildResponse(record, mode, alerts, 0, 0, appliedClicks);
+    }
+
+    const sb = getSupabaseAdmin();
+    if (!sb) throw new Error('Supabase недоступен: сбор не подтверждён');
+    const { data, error } = await sb.rpc('claim_weekly_goal', {
+      p_player_id: record.id,
+      p_goal_index: goalIndex,
+      p_chips: reward.chips,
+      p_crypto: reward.crypto,
+      p_item_key: item ? item.key : null,
+      p_week: weekKey,
+      p_trophy_item_key: trophyPending ? CRYPTO_CHIP_ITEM_KEY : null,
+      p_trophy_at: WEEKLY_TROPHY_GOALS,
+    });
+    if (error) throw new Error(describeWeeklyGoalClaimError(error.message));
+
+    const payload = (Array.isArray(data) ? data[0] : data) as
+      | {
+          chips?: number;
+          crypto?: number;
+          goals?: unknown;
+          weekly_goals_done?: number;
+          item_key?: string | null;
+          item_qty?: number | null;
+          trophy_item_key?: string | null;
+          trophy_item_qty?: number | null;
+        }
+      | null
+      | undefined;
+    if (!payload) throw new Error('Недельные задания: RPC не вернул состояние доски');
+
+    // Балансы, доска и счётчик берутся из БД, а не из памяти: RPC — истина.
+    record.chips = Math.max(0, Math.floor(safeNonNeg(payload.chips, record.chips)));
+    record.crypto = Math.max(0, Math.floor(safeNonNeg(payload.crypto, record.crypto)));
+    record.stats.weeklyGoalsDone = Math.max(
+      0,
+      Math.min(WEEKLY_TROPHY_GOALS, Math.floor(safeNonNeg(payload.weekly_goals_done, doneAfter)))
+    );
+    const claimedBoard = normalizeWeeklyGoalsState({
+      version: WEEKLY_GOALS_VERSION,
+      weekKey,
+      goals: payload.goals,
+    });
+    if (claimedBoard) record.stats.weeklyGoals = claimedBoard;
+    else goal.claimed = true;
+
+    const applyStacks = (key: string | null | undefined, qty: number | null | undefined): string | null => {
+      const grantedQty = Math.floor(safeNonNeg(qty, 0));
+      if (!key || grantedQty <= 0) return null;
+      const itemKey = String(key);
+      const previous = record.items?.[itemKey];
+      record.items = record.items ?? {};
+      record.items[itemKey] = {
+        key: itemKey,
+        qty: grantedQty,
+        firstAcquiredAt: previous?.firstAcquiredAt ?? nowIso,
+        updatedAt: nowIso,
+      };
+      record.stats.hasNewItems = true;
+      return itemKey;
+    };
+    const grantedKey = applyStacks(payload.item_key, payload.item_qty);
+    const trophyKey = applyStacks(payload.trophy_item_key, payload.trophy_item_qty);
+
+    pushAlerts(grantedKey, trophyKey);
     return buildResponse(record, mode, alerts, 0, 0, appliedClicks);
   });
 }
@@ -5572,7 +5932,11 @@ export async function handleHackAction(
     incrementContractProgress(record, 'heat', heatGain);
     // Цели дня: взлом засчитывается только если узлы реально вскрыты, Data — по
     // подтверждённой сервером награде.
-    if (safeHits > 0) incrementDailyGoalProgress(record, 'hacks', 1);
+    if (safeHits > 0) {
+      incrementDailyGoalProgress(record, 'hacks', 1);
+      // v2.0: недельная цель «Вскрыть неделю» — тот же подтверждённый исход.
+      incrementWeeklyGoalProgress(record, 'hacks', 1);
+    }
     incrementDailyGoalProgress(record, 'data', dataGain);
 
     if (dataGain > 0) {

@@ -513,6 +513,40 @@ export interface DailyGoalsState {
   goals: DailyGoalState[];
 }
 
+/** v2.0 (пакет E): ключ недельной цели. Доска фиксированная, рандома нет. */
+export type WeeklyGoalKey = 'hacks' | 'contracts' | 'active_days';
+
+export interface WeeklyGoalReward {
+  chips: number;
+  crypto: number;
+}
+
+export interface WeeklyGoalDefinition {
+  key: WeeklyGoalKey;
+  title: string;
+  /** Шаблон с `{target}` — таргет подставляет конфиг, UI ничего не считает. */
+  description: string;
+  /** Короткая подсказка «сколько это в днях». */
+  hint: string;
+}
+
+export interface WeeklyGoalState {
+  key: WeeklyGoalKey;
+  /** Таргет фиксируется на момент создания доски недели. */
+  target: number;
+  progress: number;
+  claimed: boolean;
+  /** Только для «серии»: игровые дни (UTC+3), в которые была активность. */
+  days?: string[];
+}
+
+export interface WeeklyGoalsState {
+  version: 1;
+  /** Ключ игровой недели вида YYYY-W48 (UTC+3, сброс в понедельник). */
+  weekKey: string;
+  goals: WeeklyGoalState[];
+}
+
 /** Один серверный выбор в ежедневном киберинциденте. */
 export interface DailyIncidentChoiceDefinition {
   key: string;
@@ -613,6 +647,13 @@ export interface PlayerProgressStats {
   dailyTasks?: DailyTaskState;
   /** v1.6: три серверные цели дня с ручным сбором награды (UTC-сутки). */
   dailyGoals?: DailyGoalsState;
+  /** v2.0 (пакет E): недельная доска — три цели на игровую неделю. */
+  weeklyGoals?: WeeklyGoalsState;
+  /**
+   * Накопительный счётчик собранных недельных заданий (трофей за 10). Не
+   * сбрасывается со сменой недели — иначе трофей был бы недостижим.
+   */
+  weeklyGoalsDone?: number;
   /** v6.1: контракты дня — пассивные цели на тапы, CPU Charge и Heat. */
   contracts?: ContractState;
   /** v6.2: текущая/последняя сессия взлома. */

@@ -132,3 +132,27 @@ from public.players;
   `to_regprocedure('public.claim_daily_goal(uuid,integer,integer,integer,text,text)')`.
   Число игроков, суммарные XP/Data и `item_drops` до/после совпадают — миграция
   ничего не пересчитывает.
+
+## 024: «Недельные задания» (пакет E)
+
+- `024_weekly_goals.sql` расширяет CHECK `item_drops.source` до
+  `hack | mission | level | daily | weekly` (DROP CONSTRAINT + ADD CONSTRAINT:
+  старые строки проходят проверку, данные не читаются и не переписываются) и
+  пересоздаёт `grant_item` с тем же контрактом, добавив `weekly`. Состояние недели
+  и накопительный счётчик трофея живут в существующем `players.stats`
+  (`weeklyGoals`, `weeklyGoalsDone`), новых таблиц и колонок нет — старый сейв
+  читается как «недели ещё нет» и получает свежую доску при первом синке.
+- `claim_weekly_goal(p_player_id, p_goal_index, p_chips, p_crypto, p_item_key,
+  p_week, p_trophy_item_key, p_trophy_at)` — одна транзакция: `SELECT ... FOR UPDATE`
+  по игроку (параллельные сборы сериализуются, второй получает
+  `WEEKLY_GOAL_ALREADY_CLAIMED` без награды), проверка `weekKey` (UTC+3, понедельник),
+  готовности и `claimed`, начисление Chips/Crypto, предмет за полный сбор недели
+  (`source='weekly'`) и — на пороге `p_trophy_at` — крипто-чип, если его ещё нет.
+  Все выдачи идут ДО единственного `UPDATE players`, поэтому ошибка выдачи
+  откатывает и сбор цели. Суммы ограничены сверху (`p_chips <= 20`, `p_crypto <= 5`).
+- Функция `SECURITY DEFINER SET search_path = public`; `anon`/`authenticated` не
+  имеют ни прав на таблицы, ни `EXECUTE` на функции.
+- После применения проверить `pg_get_constraintdef` для `item_drops_source_check`
+  (в определении есть `weekly`) и
+  `to_regprocedure('public.claim_weekly_goal(uuid,integer,integer,integer,text,text,text,integer)')`.
+  Число игроков и `item_drops` до/после совпадают — миграция ничего не пересчитывает.
