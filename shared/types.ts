@@ -216,15 +216,37 @@ export type ConsumableEffect =
   | { kind: 'heat'; amount: number }
   | { kind: 'exploit'; successBonus: number }
   | { kind: 'channel'; multiplier: number; durationSec: number }
-  | { kind: 'phoenix'; refundPct: number };
+  | { kind: 'phoenix'; refundPct: number }
+  /**
+   * v1.8 «Предметы и эффекты»: процент к СКОРОСТИ регена CPU, не к запасу.
+   * Абсолютное «+N CPU» — роль кофе-рафа (энергия #75), поэтому здесь только
+   * множитель скорости и время. Складывается с апгрейдами Базы аддитивно и
+   * упирается в общий потолок MAX_TOTAL_ENERGY_REGEN_BONUS.
+   */
+  | { kind: 'regen'; pctBoost: number; durationSec: number }
+  /**
+   * v1.8: пассивный эффект. Работает, пока предмет лежит в инвентаре; применить
+   * вручную нельзя, второй экземпляр ничего не добавляет (один эффект на игрока).
+   */
+  | { kind: 'passive_drop_reroll'; chance: number };
 
-/** Предмет, который выпадает из игры и тратится по кнопке «Применить». */
+/** Предмет, который выпадает из игры и тратится по кнопке «Использовать». */
 export interface ConsumableItemDefinition extends InventoryItemDefinition {
   kind: 'consumable';
   rarity: ItemRarity;
   effect: ConsumableEffect;
   /** Сколько секунд длится эффект (для карточки и таймера в UI). */
   durationLabel?: string;
+  /**
+   * v1.8: сколько раз в игровые сутки предмет можно применить. Не задан —
+   * лимита нет (так живут все пять предметов #75, их правила не меняются).
+   */
+  dailyLimit?: number;
+  /**
+   * v1.8: пассивный предмет. Такой не ролится обычным дропом и не применяется
+   * по кнопке — он либо лежит в инвентаре и работает, либо его нет.
+   */
+  passive?: boolean;
 }
 
 /** Стопка предметов в инвентаре игрока (player_items). */
@@ -491,6 +513,15 @@ export interface DailyIncidentState {
 
 import type { StorySnapshot } from './story.config';
 
+/**
+ * v1.8: сколько раз за игровые сутки применён каждый расходник.
+ * Живёт в stats jsonb — миграция не нужна, а смена дня просто обнуляет счётчик.
+ */
+export interface ConsumableUsageState {
+  dayKey: string;
+  byKey: Record<string, number>;
+}
+
 export interface PlayerProgressStats {
   tutorialTabs: string[]; // Просмотренные главы Академии
   tutorialOpens: number;
@@ -618,6 +649,14 @@ export interface PlayerProgressStats {
   exploitInjectionReady?: boolean;
   /** v1: до какого момента (ISO) действует «Модификатор канала» ×1.25 Data. */
   channelBoostUntil?: string | null;
+  /**
+   * v1.8: до какого момента (ISO) действует «Энерго-напиток» — процент к
+   * скорости регена CPU. Процент берётся из каталога предметов, поэтому в сейве
+   * хранится только время: перебалансировка не потребует правок у игроков.
+   */
+  regenBoostUntil?: string | null;
+  /** v1.8: счётчик применений расходников за игровые сутки (дневные лимиты). */
+  consumableUsage?: ConsumableUsageState | null;
   /** v1: уровни 5/10/15/20, за которые гарантированный предмет уже выдан. */
   itemMilestones?: string[];
   /** v4.0: постоянные предметы профиля, вручную выданные награды и витрина. */
@@ -754,6 +793,12 @@ export interface PlayerState {
   inventory: PlayerInventoryState;
   /** Выпавшие расходники: ключ, количество и время первого получения. */
   items: PlayerItemStack[];
+  /**
+   * v1.8: единственный активный пассивный эффект (или null). Считает сервер:
+   * дубликаты предмета не стакаются, второй пассивный предмет не включается
+   * автоматически — иначе правило «один пассив на игрока» нарушилось бы.
+   */
+  passiveItemKey?: string | null;
   derived: DerivedStats;
 }
 

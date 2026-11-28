@@ -43,6 +43,16 @@ export function cpuRegenSecondsForLevel(level: number): number {
 export const MAX_ENERGY_CAP = 5000;
 export const ENERGY_REGEN_SECONDS = 2; // 1 Energy / 2 сек
 
+/**
+ * v1.8 «Предметы и эффекты»: потолок СУММАРНОГО бонуса к скорости регена.
+ *
+ * Постоянные апгрейды Базы дают до +50% (`energyRegenBonusPct`), временный
+ * энерго-напиток добавляет свои проценты АДДИТИВНО, а не множителем. Потолок
+ * ×2 от базовой скорости не даёт стопке бустеров разогнать реген бесконечно:
+ * 1 с на 50-м уровне при +100% — это уже 2 заряда в секунду, предел модели.
+ */
+export const MAX_TOTAL_ENERGY_REGEN_BONUS = 1;
+
 // «Фоновая копилка тапов»: пока игрок оффлайн, за него медленно тапают.
 // Доход = тапы × сила клика, поэтому прокачка клика усиливает и оффлайн.
 // v3.2: ставка снижена вдвое (6 тапов в минуту) — оффлайн не должен заменять игру.
@@ -543,6 +553,12 @@ export function computeDerivedStats(params: {
   baseUpgrades?: Record<string, number>;
   cardTier?: number;
   nowMs?: number;
+  /**
+   * v1.8: временный процент к скорости регена от расходника (0.25 = +25%).
+   * Складывается с апгрейдами Базы и упирается в MAX_TOTAL_ENERGY_REGEN_BONUS.
+   * Считать его должен вызывающий: время жизни эффекта живёт в сейве игрока.
+   */
+  regenBoostPct?: number;
 }): DerivedStats {
   const {
     cards,
@@ -665,7 +681,12 @@ export function computeDerivedStats(params: {
   const maxEnergy = Math.min(MAX_ENERGY_CAP, BASE_MAX_ENERGY + extraMaxEnergy);
   // v6.6: скорость регена растёт с уровнем (см. cpuRegenSecondsForLevel).
   const regenSeconds = cpuRegenSecondsForLevel(level);
-  const energyRegenPerSec = (1 / regenSeconds) * (1 + baseTotals.energyRegenBonusPct);
+  const regenBoostPct = Math.max(0, Number(params.regenBoostPct) || 0);
+  const totalRegenBonusPct = Math.min(
+    MAX_TOTAL_ENERGY_REGEN_BONUS,
+    baseTotals.energyRegenBonusPct + regenBoostPct
+  );
+  const energyRegenPerSec = (1 / regenSeconds) * (1 + totalRegenBonusPct);
 
   const baseHeatMult = alignment === 'black_hat' ? 1.3 : 1.0;
   const totalHeatReduction = Math.min(

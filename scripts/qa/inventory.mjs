@@ -3,8 +3,8 @@
  * ----------------------------------------------------------------------------
  * Проверяем ровно то, что нельзя увидеть глазами и легко сломать обратно:
  *
- *   1) КАТАЛОГ: пять расходников, редкости 2/2/1, ключи уникальны, эмодзи и
- *      описание есть у каждого;
+ *   1) КАТАЛОГ: шесть расходников + один пассив, редкости 3/3/1, ключи
+ *      уникальны, пассив не попадает в пул дропа;
  *   2) ШАНСЫ: дроп только за успешный исход (easy 10 / medium 15 / hard 20 /
  *      контракт 8) и разбивка 85/12/3 внутри дропа — на засеянном RNG;
  *   3) АТОМАРНОСТЬ: два параллельных финиша одной сессии дают ровно один
@@ -16,7 +16,12 @@
  *   5) УРОВНИ: гарантированный предмет на 5/10/15/20 — ровно один раз на рубеж;
  *   6) ТАПЫ: тап не даёт дропа вообще (тапы сервером не подтверждаются);
  *   7) UI/СБОРКА: экран читает player.items, применяет через RPC, без hex,
- *      тап-таргеты ≥ 44 px, экран остаётся ленивым чанком.
+ *      тап-таргеты ≥ 44 px, экран остаётся ленивым чанком;
+ *   8) ПАКЕТ C «Предметы и эффекты»: энерго-напиток даёт ПРОЦЕНТ к скорости
+ *      регена (а не запас), лимит 3 применения в игровые сутки, таймер
+ *      продлевается; крипто-чип — трофей 10 уровня, один активный пассив на
+ *      игрока, дубликаты не стакаются, двойной дроп срабатывает ровно один раз;
+ *      сетка инвентаря — 12 слотов.
  *
  * Запуск (нужен собранный api/_core.cjs: npm run build):
  *   node scripts/qa/inventory.mjs
@@ -65,6 +70,7 @@ function loadShared(entry) {
 }
 const consumables = loadShared('shared/consumables.config.ts');
 const hackConfig = loadShared('shared/hack.config.ts');
+const mechanics = loadShared('shared/mechanics.ts');
 
 // ============================================================================
 // 1. КАТАЛОГ
@@ -72,17 +78,18 @@ const hackConfig = loadShared('shared/hack.config.ts');
 console.log('=== HACKER KOMBAT — QA v1: инвентарь оживает ===\n');
 
 const catalog = consumables.CONSUMABLES_CONFIG;
-check('каталог: ровно пять расходников', catalog.length === 5, `${catalog.length} шт.`);
+const passiveItems = catalog.filter((item) => item.passive === true);
+check('каталог: шесть расходников и один пассив', catalog.length === 7 && passiveItems.length === 1, `${catalog.length} шт.`);
 check(
-  'каталог: редкости 2 common / 2 rare / 1 epic',
-  catalog.filter((i) => i.rarity === 'common').length === 2 &&
-    catalog.filter((i) => i.rarity === 'rare').length === 2 &&
+  'каталог: редкости 3 common / 3 rare / 1 epic',
+  catalog.filter((i) => i.rarity === 'common').length === 3 &&
+    catalog.filter((i) => i.rarity === 'rare').length === 3 &&
     catalog.filter((i) => i.rarity === 'epic').length === 1
 );
 check(
-  'каталог: ключи уникальны и в пространстве consumable:',
+  'каталог: ключи уникальны; расходники в consumable:, пассив в rare:',
   new Set(catalog.map((i) => i.key)).size === catalog.length &&
-    catalog.every((i) => i.key.startsWith('consumable:'))
+    catalog.every((i) => i.key.startsWith('consumable:') || i.key.startsWith('rare:'))
 );
 check(
   'каталог: у каждого есть эмодзи, описание и эффект',
@@ -96,15 +103,62 @@ check(
   )
 );
 check(
-  'каталог: все пять эффектов на месте',
-  ['energy', 'heat', 'exploit', 'channel', 'phoenix'].every((kind) =>
+  'каталог: все семь эффектов на месте',
+  ['energy', 'heat', 'exploit', 'channel', 'phoenix', 'regen', 'passive_drop_reroll'].every((kind) =>
     catalog.some((i) => i.effect.kind === kind)
   )
 );
 check(
-  'каталог: Феникс — единственный не ручной предмет',
-  catalog.filter((i) => !i.usable).length === 1 &&
-    catalog.find((i) => !i.usable).effect.kind === 'phoenix'
+  'каталог: Феникс и крипто-чип не применяются вручную',
+  catalog.filter((i) => !i.usable).length === 2 &&
+    catalog.find((i) => i.effect.kind === 'phoenix')?.usable === false &&
+    passiveItems[0].usable === false
+);
+check(
+  'каталог: дневной лимит есть только у энерго-напитка (3/сутки)',
+  catalog.filter((i) => (i.dailyLimit ?? 0) > 0).length === 1 &&
+    catalog.find((i) => i.dailyLimit).key === consumables.ENERGY_DRINK_ITEM_KEY &&
+    catalog.find((i) => i.dailyLimit).dailyLimit === 3
+);
+check(
+  'каталог: напиток — процент к регену, а не абсолютные единицы',
+  (() => {
+    const drink = catalog.find((i) => i.key === consumables.ENERGY_DRINK_ITEM_KEY);
+    return (
+      drink?.effect.kind === 'regen' &&
+      drink.effect.pctBoost === 0.25 &&
+      drink.effect.durationSec === 900 &&
+      consumables.ENERGY_DRINK_REGEN_PCT === 0.25
+    );
+  })()
+);
+check(
+  'каталог: чип — пассивный двойной дроп 5%, трофей 10 уровня',
+  (() => {
+    const chip = catalog.find((i) => i.key === consumables.CRYPTO_CHIP_ITEM_KEY);
+    return (
+      chip?.effect.kind === 'passive_drop_reroll' &&
+      chip.effect.chance === 0.05 &&
+      consumables.CRYPTO_CHIP_TROPHY_LEVEL === 10 &&
+      consumables.INVENTORY_SLOT_CAP === 12
+    );
+  })()
+);
+check(
+  'каталог: пассив не попадает в пул редкости (5000 роллов)',
+  (() => {
+    for (let i = 0; i < 5000; i += 1) {
+      if (consumables.pickConsumableByRarity('rare').passive === true) return false;
+    }
+    return true;
+  })()
+);
+check(
+  'пассив: activePassiveItemKey возвращает один ключ и не зависит от количества',
+  consumables.activePassiveItemKey([]) === null &&
+    consumables.activePassiveItemKey([consumables.CRYPTO_CHIP_ITEM_KEY]) === consumables.CRYPTO_CHIP_ITEM_KEY &&
+    consumables.activePassiveItemKey(['consumable:coffee_raf', consumables.CRYPTO_CHIP_ITEM_KEY]) ===
+      consumables.CRYPTO_CHIP_ITEM_KEY
 );
 
 // ============================================================================
@@ -316,6 +370,14 @@ const TG = {
   taps: 960000115,
   missionDrop: 960000116,
   useRace: 960000117,
+  drink: 960000120,
+  drinkLimit: 960000121,
+  drinkReset: 960000122,
+  chipSingle: 960000123,
+  chipDouble: 960000124,
+  chipDup: 960000125,
+  chipTrophy: 960000126,
+  chipLegacy: 960000127,
 };
 
 const playersByTgId = {};
@@ -359,6 +421,55 @@ seed(TG.level5, makeRecord(TG.level5, { xp: levelXp(5) }));
 seed(TG.level12, makeRecord(TG.level12, { xp: levelXp(12) }));
 seed(TG.level20, makeRecord(TG.level20, { xp: levelXp(20) }));
 seed(TG.level4, makeRecord(TG.level4, { xp: levelXp(5) - 1 }));
+/**
+ * Пакет C. Напиток: 4 штуки на игрока, энергия с нуля — чтобы было видно
+ * изменение СКОРОСТИ регена, а не разовый запас.
+ */
+const drinkStack = (qty) => ({
+  [consumables.ENERGY_DRINK_ITEM_KEY]: {
+    key: consumables.ENERGY_DRINK_ITEM_KEY,
+    qty,
+    firstAcquiredAt: nowIso,
+    updatedAt: nowIso,
+  },
+});
+const chipStack = (qty) => ({
+  [consumables.CRYPTO_CHIP_ITEM_KEY]: {
+    key: consumables.CRYPTO_CHIP_ITEM_KEY,
+    qty,
+    firstAcquiredAt: nowIso,
+    updatedAt: nowIso,
+  },
+});
+seed(TG.drink, makeRecord(TG.drink, { energy: 0, items: drinkStack(4) }));
+seed(TG.drinkLimit, makeRecord(TG.drinkLimit, { energy: 0, items: drinkStack(1) }));
+// Вчерашние 3 применения не должны съедать сегодняшние.
+seed(
+  TG.drinkReset,
+  makeRecord(TG.drinkReset, {
+    energy: 0,
+    items: drinkStack(1),
+    stats: {
+      consumableUsage: {
+        dayKey: mechanics.getGameDayKey(Date.now() - 86400_000),
+        byKey: { [consumables.ENERGY_DRINK_ITEM_KEY]: 3 },
+      },
+    },
+  })
+);
+seed(TG.chipSingle, makeRecord(TG.chipSingle, { energy: 1400, items: chipStack(1) }));
+seed(TG.chipDouble, makeRecord(TG.chipDouble, { energy: 1400 }));
+seed(TG.chipDup, makeRecord(TG.chipDup, { energy: 1400, items: chipStack(3) }));
+// Уровень 10: рубеж 5 уже отмечен, чтобы проверять ровно трофей и предмет рубежа.
+seed(TG.chipTrophy, makeRecord(TG.chipTrophy, { xp: levelXp(10), stats: { itemMilestones: ['level_5'] } }));
+// Ветеран: все рубежи уже получены ДО релиза чипа — трофей всё равно должен прийти.
+seed(
+  TG.chipLegacy,
+  makeRecord(TG.chipLegacy, {
+    xp: levelXp(20),
+    stats: { itemMilestones: ['level_5', 'level_10', 'level_15', 'level_20'] },
+  })
+);
 seed(TG.hack, makeRecord(TG.hack, { energy: 1400 }));
 seed(TG.race, makeRecord(TG.race, { energy: 1400 }));
 seed(TG.taps, makeRecord(TG.taps));
@@ -429,6 +540,7 @@ async function call(tgId, route, body = undefined) {
   }
 }
 
+const totalQtyOf = (response) => (response.player?.items ?? []).reduce((sum, stack) => sum + stack.qty, 0);
 const qtyOf = (response, key) =>
   (response.player?.items ?? []).find((stack) => stack.key === key)?.qty ?? 0;
 const useItem = (tgId, key) => call(tgId, 'inventory', { action: 'use', itemKey: key });
@@ -579,19 +691,192 @@ const journal = () => {
   const lvl4 = await call(TG.level4, 'init');
   check('уровни: до 5 уровня предметов нет', (lvl4.player.items ?? []).length === 0);
 
-  const totalQty = (res) => (res.player.items ?? []).reduce((sum, stack) => sum + stack.qty, 0);
+  const totalQty = totalQtyOf;
   const lvl12 = await call(TG.level12, 'init');
   check(
-    'уровни: 12 уровень получает рубежи 5 и 10 (два предмета)',
-    totalQty(lvl12) === 2 && (lvl12.player.stats.itemMilestones ?? []).length === 2,
+    'уровни: 12 уровень получает рубежи 5 и 10 + трофей-чип (три предмета)',
+    totalQty(lvl12) === 3 && (lvl12.player.stats.itemMilestones ?? []).length === 2,
     `${totalQty(lvl12)} шт.`
   );
 
   const lvl20 = await call(TG.level20, 'init');
   check(
-    'уровни: 20 уровень получает все четыре рубежа',
-    totalQty(lvl20) === 4 && (lvl20.player.stats.itemMilestones ?? []).length === 4,
+    'уровни: 20 уровень получает все четыре рубежа + трофей-чип',
+    totalQty(lvl20) === 5 && (lvl20.player.stats.itemMilestones ?? []).length === 4,
     `${totalQty(lvl20)} шт.`
+  );
+
+  // ── 3.6.1. Пакет C: трофей крипто-чипа на 10 уровне ────────────────────
+  const trophy = await call(TG.chipTrophy, 'init');
+  const trophyQty = qtyOf(trophy, consumables.CRYPTO_CHIP_ITEM_KEY);
+  check('чип: 10 уровень выдаёт трофей один раз', trophyQty === 1, `${trophyQty} шт.`);
+  check(
+    'чип: пассив активен и сервер отдаёт ровно один ключ',
+    trophy.player.passiveItemKey === consumables.CRYPTO_CHIP_ITEM_KEY
+  );
+  check(
+    'чип: журнал дропа помечает трофей outcome=trophy_level_10',
+    journal().some(
+      (row) =>
+        String(row.playerId) === `${TG.chipTrophy}-qa` &&
+        row.key === consumables.CRYPTO_CHIP_ITEM_KEY &&
+        row.outcome === 'trophy_level_10'
+    )
+  );
+  const trophyAgain = await call(TG.chipTrophy, 'init');
+  check('чип: повторный init не выдаёт второй трофей', qtyOf(trophyAgain, consumables.CRYPTO_CHIP_ITEM_KEY) === 1);
+  const trophyAlerts = (trophy.alerts ?? []).filter((a) => String(a.title).includes('Крипто-чип'));
+  check('чип: уведомление «Вы получили» про трофей ушло один раз', trophyAlerts.length === 1);
+  check(
+    'чип: в уведомлении сказано, что применять не нужно',
+    /применять не нужно/.test(String(trophyAlerts[0]?.message ?? '')),
+    String(trophyAlerts[0]?.message ?? '')
+  );
+
+  // Ветеран, прошедший 10 уровень до релиза: трофей приходит по владению, а не по метке.
+  const legacy = await call(TG.chipLegacy, 'init');
+  check(
+    'чип: ветеран 20 уровня без чипа получает трофей один раз',
+    qtyOf(legacy, consumables.CRYPTO_CHIP_ITEM_KEY) === 1 &&
+      legacy.player.passiveItemKey === consumables.CRYPTO_CHIP_ITEM_KEY &&
+      totalQtyOf(legacy) === 1,
+    `${totalQtyOf(legacy)} предмет(ов)`
+  );
+
+  // ── 3.6.2. Пакет C: энерго-напиток — процент к скорости регена ─────────
+  const drinkInit = await call(TG.drink, 'init');
+  const regenBefore = drinkInit.player.derived.energyRegenPerSec;
+  const drinkUse = await useItem(TG.drink, consumables.ENERGY_DRINK_ITEM_KEY);
+  const regenAfter = drinkUse.player.derived.energyRegenPerSec;
+  check('напиток: применение прошло', drinkUse.ok === true, drinkUse.error ?? '');
+  check(
+    'напиток: +25% к СКОРОСТИ регена (не к запасу)',
+    Math.abs(regenAfter - regenBefore * 1.25) < 1e-9 && regenAfter > regenBefore,
+    `${regenBefore.toFixed(4)} → ${regenAfter.toFixed(4)} CPU/с`
+  );
+  check(
+    'напиток: таймер ~15 минут',
+    Math.abs(Date.parse(drinkUse.player.stats.regenBoostUntil ?? '') - Date.now() - 900_000) < 20_000,
+    new Date(drinkUse.player.stats.regenBoostUntil ?? 0).toISOString()
+  );
+  check('напиток: предмет списан', qtyOf(drinkUse, consumables.ENERGY_DRINK_ITEM_KEY) === 3);
+  check(
+    'напиток: в алерте видно процент и лимит на сутки',
+    (drinkUse.alerts ?? []).some((a) => /\+25%/.test(a.message) && /1 из 3/.test(a.message)),
+    (drinkUse.alerts ?? []).map((a) => a.message).join(' | ')
+  );
+
+  const drinkSecond = await useItem(TG.drink, consumables.ENERGY_DRINK_ITEM_KEY);
+  check(
+    'напиток: повтор продлевает таймер, а не складывает процент',
+    Date.parse(drinkSecond.player.stats.regenBoostUntil ?? '') >
+      Date.parse(drinkUse.player.stats.regenBoostUntil ?? '') &&
+      Math.abs(drinkSecond.player.derived.energyRegenPerSec - regenAfter) < 1e-9,
+    `+${Math.round((Date.parse(drinkSecond.player.stats.regenBoostUntil) - Date.now()) / 1000)} c`
+  );
+
+  const drinkThird = await useItem(TG.drink, consumables.ENERGY_DRINK_ITEM_KEY);
+  check('напиток: третий за сутки ещё разрешён', drinkThird.ok === true, drinkThird.error ?? '');
+  check(
+    'напиток: счётчик суток 3 из 3',
+    drinkThird.player.stats.consumableUsage?.byKey?.[consumables.ENERGY_DRINK_ITEM_KEY] === 3
+  );
+
+  const drinkFourth = await useItem(TG.drink, consumables.ENERGY_DRINK_ITEM_KEY);
+  check(
+    'напиток: четвёртое применение упирается в лимит 3/сутки',
+    drinkFourth.ok !== true && /Лимит на сегодня/.test(String(drinkFourth.error ?? '')),
+    String(drinkFourth.error ?? '')
+  );
+  // На отказе маршрут возвращает только ошибку (без player), поэтому состояние
+  // проверяем отдельным init: предмет обязан остаться, таймер — не продлиться.
+  const drinkAfterFail = await call(TG.drink, 'init');
+  check(
+    'напиток: при отказе предмет не списан и таймер не продлён',
+    qtyOf(drinkAfterFail, consumables.ENERGY_DRINK_ITEM_KEY) === 1 &&
+      Date.parse(drinkAfterFail.player.stats.regenBoostUntil ?? '') ===
+        Date.parse(drinkThird.player.stats.regenBoostUntil ?? '')
+  );
+
+  const drinkReset = await useItem(TG.drinkReset, consumables.ENERGY_DRINK_ITEM_KEY);
+  check(
+    'напиток: новый игровой день обнуляет лимит',
+    drinkReset.ok === true &&
+      drinkReset.player.stats.consumableUsage?.byKey?.[consumables.ENERGY_DRINK_ITEM_KEY] === 1,
+    drinkReset.error ?? ''
+  );
+
+  // ── 3.6.3. Пакет C: крипто-чип — двойной дроп, без стака ───────────────
+  const chipSession = await call(TG.chipSingle, 'hacks', { action: 'start', difficulty: 'hard' });
+  await new Promise((resolve) => setTimeout(resolve, 1100));
+  const chipJournalBefore = journal().length;
+  // Порядок роллов: дроп (0.0), редкость (0.99 → common), индекс (0.99),
+  // пассив-проверка (0.0 < 0.05 → двойной), редкость второго (0.0 → epic), индекс (0.0).
+  const chipFinish = await withRandom([0.0, 0.99, 0.99, 0.0, 0.0, 0.0], () =>
+    call(TG.chipSingle, 'hacks', {
+      action: 'finish',
+      sessionId: chipSession.player.stats.hackSession.id,
+      safeHits: 1,
+      trapHits: 0,
+    })
+  );
+  const chipRows = journal().slice(chipJournalBefore);
+  check('чип: успешный взлом принят', chipFinish.ok === true, chipFinish.error ?? '');
+  check('чип: двойной дроп дал ровно два предмета', chipRows.length === 2, chipRows.map((r) => r.key).join(','));
+  check(
+    'чип: второй предмет помечен outcome=double_drop',
+    chipRows[1]?.outcome === 'double_drop'
+  );
+  check(
+    'чип: уведомление о двойном дропе через GameAlert',
+    (chipFinish.alerts ?? []).some((a) => /двойной дроп/i.test(String(a.title))),
+    (chipFinish.alerts ?? []).map((a) => a.title).join(' | ')
+  );
+
+  // Контроль: тот же ролл без чипа — только один предмет.
+  const plainSession = await call(TG.chipDouble, 'hacks', { action: 'start', difficulty: 'hard' });
+  await new Promise((resolve) => setTimeout(resolve, 1100));
+  const plainJournalBefore = journal().length;
+  const plainFinish = await withRandom([0.0, 0.99, 0.99, 0.0, 0.0, 0.0], () =>
+    call(TG.chipDouble, 'hacks', {
+      action: 'finish',
+      sessionId: plainSession.player.stats.hackSession.id,
+      safeHits: 1,
+      trapHits: 0,
+    })
+  );
+  check(
+    'чип: без чипа двойного дропа нет',
+    plainFinish.ok === true && journal().length === plainJournalBefore + 1,
+    `${journal().length - plainJournalBefore}`
+  );
+  check('чип: без чипа пассивный ключ пуст', plainFinish.player.passiveItemKey === null);
+
+  // Три чипа в инвентаре: эффект всё равно один.
+  const dupSession = await call(TG.chipDup, 'hacks', { action: 'start', difficulty: 'hard' });
+  await new Promise((resolve) => setTimeout(resolve, 1100));
+  const dupInit = await call(TG.chipDup, 'init');
+  check(
+    'чип: три экземпляра — всё ещё один активный пассив',
+    dupInit.player.passiveItemKey === consumables.CRYPTO_CHIP_ITEM_KEY
+  );
+  const dupJournalBefore = journal().length;
+  const dupFinish = await withRandom([0.0, 0.99, 0.99, 0.0, 0.0, 0.0], () =>
+    call(TG.chipDup, 'hacks', {
+      action: 'finish',
+      sessionId: dupSession.player.stats.hackSession.id,
+      safeHits: 1,
+      trapHits: 0,
+    })
+  );
+  check(
+    'чип: дубликаты не стакаются — второй предмет только один',
+    dupFinish.ok === true && journal().length === dupJournalBefore + 2,
+    `${journal().length - dupJournalBefore}`
+  );
+  check(
+    'чип: применение вручную запрещено',
+    (await useItem(TG.chipDup, consumables.CRYPTO_CHIP_ITEM_KEY)).ok !== true
   );
 
   // ── 3.7. Дроп за взлом: только успех, только сервер, атомарно ────────────
@@ -826,6 +1111,57 @@ const journal = () => {
   check(
     'UI: InventoryPanel и CollectionPanel не тронуты (нет общих карточек)',
     !screen.includes('InventoryPanel') && !screen.includes('CollectionPanel')
+  );
+
+  // ── 3.15. UI пакета C: 12 слотов, «Использовать», таймер, свечение ──────
+  check(
+    'UI: сетка из 12 слотов (INVENTORY_SLOT_CAP) и пустые клетки',
+    screen.includes('INVENTORY_SLOT_CAP') &&
+      screen.includes('Array.from({ length: INVENTORY_SLOT_CAP }') &&
+      screen.includes('data-qa="inventory-slot-empty"') &&
+      consumables.INVENTORY_SLOT_CAP === 12
+  );
+  check(
+    'UI: кнопка называется «Использовать» (а не «Применить»)',
+    screen.includes("'Использовать'") && !screen.includes("'Применить'") && !screen.includes('Применяем')
+  );
+  check(
+    'UI: таймер эффекта читает серверный stats.regenBoostUntil',
+    screen.includes('data-qa="inventory-effect-timer"') &&
+      screen.includes('stats.regenBoostUntil') &&
+      screen.includes('formatRemaining') &&
+      !/regenBoostUntil\s*=/.test(screen)
+  );
+  check(
+    'UI: свечение панели на токенах темы + reduced-motion',
+    (() => {
+      const start = css.indexOf('.inventory-effect[data-active]');
+      if (start < 0) return false;
+      const block = css.slice(start, start + 400);
+      return (
+        /@keyframes inventoryEffectPulse/.test(css) &&
+        /\.inventory-effect\[data-active\] \{ animation: none; \}/.test(css) &&
+        !/#[0-9a-f]{3,8}/i.test(block)
+      );
+    })()
+  );
+  check(
+    'UI: пассивный чип нельзя применить кнопкой и он объясняет дубликаты',
+    screen.includes('item.passive === true || !item.usable') &&
+      screen.includes('Дубликаты не стакаются') &&
+      screen.includes('Активен')
+  );
+  check(
+    'UI: остаток эффекта виден и на карточке напитка',
+    screen.includes('ENERGY_DRINK_ITEM_KEY') && screen.includes('ещё ${formatRemaining(boostLeftMs)}')
+  );
+  check(
+    'UI: лимит на сутки виден на карточке',
+    screen.includes('item.dailyLimit') && screen.includes('/сутки')
+  );
+  check(
+    'сервер: лимит 12 слотов проверяется до выдачи предмета',
+    fs.readFileSync(path.join(REPO, 'api/_lib/gameEngine.ts'), 'utf8').includes('Инвентарь заполнен: все 12 слотов заняты')
   );
 
   const assetsDir = path.join(REPO, 'dist/assets');

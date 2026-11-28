@@ -874,6 +874,8 @@ body[data-theme='femme'] .rounded-2xl {
    сервер, а индикатор рисует CSS — в разметке только атрибут, без лишних узлов.
    Псевдоэлемент, чтобы не плодить span и не тащить его в главный чанк. */
 .hud-glow[data-new]::after { content: ''; position: absolute; top: -2px; left: -2px; width: 10px; height: 10px; border-radius: 9999px; background: var(--ui-warn); box-shadow: 0 0 6px var(--ui-warn); }
+.inventory-effect[data-active] { /* v1.8: свечение панели под временным эффектом — только токены темы. */ box-shadow: 0 0 0 1px rgba(var(--ui-primary-rgb), 0.28), 0 0 18px rgba(var(--ui-primary-rgb), 0.22); animation: inventoryEffectPulse 2.6s ease-in-out infinite; }
+@keyframes inventoryEffectPulse { 0%, 100% { box-shadow: 0 0 0 1px rgba(var(--ui-primary-rgb), 0.24), 0 0 12px rgba(var(--ui-primary-rgb), 0.18); } 50% { box-shadow: 0 0 0 1px rgba(var(--ui-primary-rgb), 0.44), 0 0 22px rgba(var(--ui-primary-rgb), 0.34); } }
 
 /* Корпоративный квартал — стекло и холодный розовый отблеск. */
 .loc-bg-corpquarter {
@@ -892,6 +894,6 @@ body[data-theme='femme'] .rounded-2xl {
   .daily-incident-panel, .daily-incident-panel::before, .daily-incident-panel::after,
   .daily-incident-panel__signal, .daily-incident-panel__badge, .daily-incident-live-dot,
   .alert-drop, .bd-cloud, .bd-sun, .bd-gull, .bd-bokeh span, .bd-rain, .bd-fog,
-  .hud-glow { animation: none; }
+  .hud-glow { animation: none; } .inventory-effect[data-active] { animation: none; }
   .loc-bg { transition: none; }
 }

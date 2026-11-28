@@ -22,6 +22,28 @@ export const EXPLOIT_INJECTION_ITEM_KEY = 'consumable:exploit_injection';
 export const CHANNEL_MODIFIER_ITEM_KEY = 'consumable:channel_modifier';
 /** Протокол-Феникс: при провале контракта вернёт 50% входа, тратится сам. */
 export const PHOENIX_PROTOCOL_ITEM_KEY = 'consumable:phoenix_protocol';
+/**
+ * v1.8 «Предметы и эффекты»: энерго-напиток — процент к СКОРОСТИ регена CPU.
+ * Не абсолютные единицы: «+10 CPU» было бы худшей копией кофе-рафа (+150 сразу).
+ */
+export const ENERGY_DRINK_ITEM_KEY = 'consumable:energy_drink';
+/**
+ * v1.8: крипто-чип — пассив. Ключ в пространстве `rare:`, потому что это не
+ * расходник: он не тратится, не применяется и не ролится обычным дропом.
+ */
+export const CRYPTO_CHIP_ITEM_KEY = 'rare:crypto_chip';
+
+/** v1.8: сколько процентов к скорости регена даёт напиток и на сколько секунд. */
+export const ENERGY_DRINK_REGEN_PCT = 0.25;
+export const ENERGY_DRINK_DURATION_SEC = 900;
+/** v1.8: лимит применений напитка за игровые сутки (согласован с владельцем). */
+export const ENERGY_DRINK_DAILY_LIMIT = 3;
+/** v1.8: шанс двойного дропа при взломе, пока в инвентаре лежит крипто-чип. */
+export const CRYPTO_CHIP_DOUBLE_DROP_CHANCE = 0.05;
+/** v1.8: уровень, на котором чип выдаётся трофеем (один раз). */
+export const CRYPTO_CHIP_TROPHY_LEVEL = 10;
+/** v1.8: сетка инвентаря — ровно 12 слотов (3×4 на мобильном, 4×3 на десктопе). */
+export const INVENTORY_SLOT_CAP = 12;
 
 export const CONSUMABLES_CONFIG: ConsumableItemDefinition[] = [
   {
@@ -90,6 +112,39 @@ export const CONSUMABLES_CONFIG: ConsumableItemDefinition[] = [
     equipAction: null,
     effect: { kind: 'phoenix', refundPct: 0.5 },
   },
+  {
+    key: ENERGY_DRINK_ITEM_KEY,
+    kind: 'consumable',
+    name: 'Энерго-напиток',
+    description: `+${Math.round(ENERGY_DRINK_REGEN_PCT * 100)}% к скорости регена CPU на 15 минут. Не запас, а темп: чем дольше сессия, тем больше отдача.`,
+    icon: '🥤',
+    source: 'Дроп: взломы и контракты',
+    accent: '#34d399',
+    rarity: 'common',
+    usable: true,
+    equipAction: null,
+    durationLabel: '15 мин',
+    dailyLimit: ENERGY_DRINK_DAILY_LIMIT,
+    effect: {
+      kind: 'regen',
+      pctBoost: ENERGY_DRINK_REGEN_PCT,
+      durationSec: ENERGY_DRINK_DURATION_SEC,
+    },
+  },
+  {
+    key: CRYPTO_CHIP_ITEM_KEY,
+    kind: 'consumable',
+    name: 'Крипто-чип',
+    description: `Пассив: ${Math.round(CRYPTO_CHIP_DOUBLE_DROP_CHANCE * 100)}% шанс двойного дропа за успешный взлом. Работает, пока лежит в инвентаре; второй экземпляр ничего не добавляет.`,
+    icon: '🧠',
+    source: 'Трофей: 10 уровень (один раз)',
+    accent: '#c084fc',
+    rarity: 'rare',
+    usable: false,
+    passive: true,
+    equipAction: null,
+    effect: { kind: 'passive_drop_reroll', chance: CRYPTO_CHIP_DOUBLE_DROP_CHANCE },
+  },
 ];
 
 export const CONSUMABLES_BY_KEY: Record<string, ConsumableItemDefinition> = Object.fromEntries(
@@ -131,12 +186,36 @@ export function rollItemRarity(rng: () => number = Math.random): ItemRarity {
   return 'common';
 }
 
-/** Случайный предмет нужной редкости (внутри редкости — равные шансы). */
+/**
+ * Случайный предмет нужной редкости (внутри редкости — равные шансы).
+ * Пассивные предметы в пул не попадают: чип выдаётся трофеем за 10 уровень, а не
+ * роллом — иначе он выпадал бы «раз в три недели» бесполезным дубликатом.
+ */
 export function pickConsumableByRarity(rarity: ItemRarity, rng: () => number = Math.random): ConsumableItemDefinition {
-  const pool = CONSUMABLES_CONFIG.filter((item) => item.rarity === rarity);
+  const pool = CONSUMABLES_CONFIG.filter((item) => item.rarity === rarity && !item.passive);
   if (pool.length === 0) return CONSUMABLES_CONFIG[0];
   const index = Math.min(pool.length - 1, Math.max(0, Math.floor(rng() * pool.length)));
   return pool[index];
+}
+
+/** Пассивные предметы каталога (сейчас один — крипто-чип). */
+export function getPassiveItems(): ConsumableItemDefinition[] {
+  return CONSUMABLES_CONFIG.filter((item) => item.passive === true);
+}
+
+/**
+ * Единственный активный пассивный эффект игрока.
+ *
+ * Правило владельца: не более одного пассивного эффекта на игрока, и дубликаты
+ * одного предмета не стакаются. Поэтому возвращается ровно один ключ — первый
+ * пассивный предмет каталога, который у игрока есть; количество не учитывается.
+ */
+export function activePassiveItemKey(ownedKeys: readonly string[]): string | null {
+  const owned = new Set(ownedKeys);
+  for (const item of getPassiveItems()) {
+    if (owned.has(item.key)) return item.key;
+  }
+  return null;
 }
 
 /**
