@@ -361,11 +361,20 @@ check(
     hudSource.indexOf('data-qa="hud-inventory"') < hudSource.indexOf('setDailyModalOpen(true)')
 );
 check(
-  'инвентарь: кнопка ≥ 44 px и иконка из хаба',
+  'снаряжение: кнопка ≥ 44 px, иконка из хаба и бейдж количества предметов',
   hudSource.includes("'hud-glow grid size-11 place-items-center") &&
     hudSource.includes('hud-glow--primary') &&
     hudSource.includes('<PackageIcon') &&
-    hudSource.includes('aria-label="Инвентарь"')
+    hudSource.includes('data-qa="hud-inventory-badge"') &&
+    hudSource.includes('Снаряжение')
+);
+check(
+  'снаряжение: шит закрывается крестиком, оверлеем, свайпом и history back',
+  inventorySource.includes('data-qa="inventory-close"') &&
+    inventorySource.includes('onBackdropClick={onClose}') &&
+    inventorySource.includes('onDragClose={onClose}') &&
+    inventorySource.includes('window.addEventListener(\'popstate\'') &&
+    inventorySource.includes('INVENTORY_HISTORY_FLAG')
 );
 check(
   'HUD: подсветка пары на токенах темы (класс в CSS + prefers-reduced-motion)',
@@ -381,9 +390,9 @@ check(
   inventorySource.includes('<ModalFrame') && hudSource.includes('<InventoryScreen open={inventoryOpen}')
 );
 check(
-  'инвентарь: пустая заготовка с понятной заглушкой',
+  'снаряжение: пустое состояние с понятной заглушкой',
   inventorySource.includes('data-qa="inventory-empty"') &&
-    inventorySource.includes("'Инвентарь пуст'") &&
+    inventorySource.includes("'Снаряжение пусто'") &&
     /Предметы появятся позже/.test(inventorySource)
 );
 check(
@@ -612,7 +621,7 @@ check(
 check(
   'R6: сетка инвентаря в три колонки на широком экране (правка ширины, не редизайн)',
   inventorySource.includes('sm:grid-cols-3') &&
-    inventorySource.includes('sm:max-w-lg') &&
+    inventorySource.includes('max-w-lg') &&
     inventorySource.includes('h-full')
 );
 const wideCardOverflow = [];
