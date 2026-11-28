@@ -2,6 +2,7 @@ import { CalendarDays, ChevronRight, ClipboardList, FileText, Inbox, Trophy } fr
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { getGameDayBoundsMs } from '../../shared/mechanics';
+import { BoosterShopSection } from '../components/BoosterShopSection';
 import { DailyGoalsSection } from '../components/DailyGoalsSection';
 import { QuestCard } from '../components/QuestCard';
 import { useGame } from '../context/GameContext';
@@ -10,7 +11,8 @@ import { isLollipopActive } from '../../shared/season.config';
 import { buildQuestSections, type Quest, type QuestSection } from '../lib/quests';
 
 /**
- * Экран «Задания» (v6.0) — три секции, один тип карточки.
+ * Экран «Задания» (v6.0) — три секции, один тип карточки (v1.9 добавил
+ * «Магазин дня» под целями: та же карточка, отдельной вкладки нет).
  *
  * Производительность:
  *   • секции собираются из PlayerState через `useMemo` — данные заданий не
@@ -167,6 +169,10 @@ export const TasksPage: React.FC = () => {
         pendingClaims={pendingClaims}
         onClaim={onClaimGoal}
       />
+
+      {/* v1.9 (пакет D): «Магазин дня» — ровно под целями дня, без новой плитки
+          на столе и без вкладок: та же колонка заданий, тот же тип карточки. */}
+      <BoosterShopSection />
 
       {sections.map((section) => (
         <MemoSection
