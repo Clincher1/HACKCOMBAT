@@ -1,5 +1,6 @@
 import { sendJson, type ApiRequest, type ApiResponse } from './_lib/http';
 import base from './_routes/base';
+import boosters from './_routes/boosters';
 import buyCard from './_routes/buy-card';
 import click from './_routes/click';
 import contracts from './_routes/contracts';
@@ -43,6 +44,7 @@ type Handler = (req: ApiRequest, res: ApiResponse) => Promise<void> | void;
  */
 const routes: Record<string, Handler> = {
   base,
+  boosters,
   'buy-card': buyCard,
   click,
   contracts,

@@ -230,6 +230,42 @@ export type ConsumableEffect =
    */
   | { kind: 'passive_drop_reroll'; chance: number };
 
+/**
+ * v1.9 «Три бустера дня» (пакет D): эффект покупного бустера.
+ *
+ * Все три — временные и не-доходные. Ни Data, ни тапы, ни шанс контракта здесь
+ * не множатся: это прямое ограничение владельца, действующее с пакета C.
+ */
+export type BoosterEffect =
+  | { kind: 'regen'; pctBoost: number; durationSec: number }
+  | { kind: 'heat'; relief: number; shieldSec: number }
+  | { kind: 'second_roll'; rolls: number };
+
+/** Бустер дня, который продаётся за чипы на экране «Задания». */
+export interface BoosterDefinition {
+  key: string;
+  name: string;
+  description: string;
+  icon: string;
+  /** Токен цвета темы (var(--ui-…)), не hex. */
+  accent: string;
+  durationLabel: string;
+  effect: BoosterEffect;
+}
+
+/**
+ * v1.9: покупки бустеров за игровые сутки.
+ *
+ * `purchases` задаёт и цену следующей покупки (10 → 15 → 20), и лимит (3).
+ * `byKey` хранит время покупки каждого типа: повторный того же типа в те же
+ * сутки запрещён, а после смены дня счётчик обнуляется целиком.
+ */
+export interface BoosterDayState {
+  dayKey: string;
+  purchases: number;
+  byKey: Record<string, string>;
+}
+
 /** Предмет, который выпадает из игры и тратится по кнопке «Использовать». */
 export interface ConsumableItemDefinition extends InventoryItemDefinition {
   kind: 'consumable';
@@ -657,6 +693,14 @@ export interface PlayerProgressStats {
   regenBoostUntil?: string | null;
   /** v1.8: счётчик применений расходников за игровые сутки (дневные лимиты). */
   consumableUsage?: ConsumableUsageState | null;
+  /** v1.9: покупки бустеров дня — лимит 3 и запрет повтора типа. */
+  boostersToday?: BoosterDayState | null;
+  /** v1.9: «Турбо-ядро» — до какого момента (ISO) реген ускорен на +40%. */
+  turboRegenUntil?: string | null;
+  /** v1.9: «Крио-прогон» — до какого момента (ISO) Heat-штраф поглощается. */
+  heatShieldUntil?: string | null;
+  /** v1.9: «Второй ролл» — куплен и ждёт следующего успешного взлома. */
+  secondRollReady?: boolean;
   /** v1: уровни 5/10/15/20, за которые гарантированный предмет уже выдан. */
   itemMilestones?: string[];
   /** v4.0: постоянные предметы профиля, вручную выданные награды и витрина. */

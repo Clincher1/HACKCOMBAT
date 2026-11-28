@@ -187,6 +187,14 @@ import {
   SEASON_EVENT_DAY_COUNT,
   SEASON_EVENT_TASKS_PER_DAY,
 } from '../../shared/seasonalEvent.config';
+import {
+  BOOSTER_DAILY_LIMIT,
+  BOOSTER_SECOND_ROLL_KEY,
+  BOOSTER_TURBO_KEY,
+  boosterDayTotalPrice,
+  boosterPriceForPurchase,
+  getBoosterDefinition,
+} from '../../shared/boosters.config';
 import { TEAM_CONFIG } from '../../shared/team.config';
 import {
   ensureDailyIncident,
@@ -197,6 +205,8 @@ import { getDailyIncidentDefinition } from '../../shared/incidents.config';
 import type {
   ActiveMissionInstance,
   ApiSyncResponse,
+  BoosterDayState,
+  BoosterDefinition,
   ConsumableUsageState,
   ContractState,
   HackSessionState,
@@ -849,6 +859,12 @@ function normalizeStats(raw: unknown): PlayerProgressStats {
     // Тем же белым списком: не перечислишь — поле молча потеряется на сейве.
     regenBoostUntil: isoOrNull(src.regenBoostUntil),
     consumableUsage: normalizeConsumableUsage(src.consumableUsage),
+    // v1.9 «Три бустера дня»: те же правила белого списка — не перечислишь,
+    // поле молча потеряется при сохранении.
+    boostersToday: normalizeBoosterDay(src.boostersToday),
+    turboRegenUntil: isoOrNull(src.turboRegenUntil),
+    heatShieldUntil: isoOrNull(src.heatShieldUntil),
+    secondRollReady: src.secondRollReady === true,
   };
 }
 
@@ -873,6 +889,33 @@ function normalizeConsumableUsage(raw: unknown): ConsumableUsageState | null {
     }
   }
   return { dayKey, byKey };
+}
+
+/**
+ * v1.9: покупки бустеров за сутки.
+ *
+ * Битый jsonb не должен ни открывать бесплатные покупки, ни запирать магазин
+ * навсегда: неизвестные ключи выбрасываем, `purchases` пересчитываем по факту
+ * (оно же задаёт цену следующего слота), отрицательные значения — в ноль.
+ */
+function normalizeBoosterDay(raw: unknown): BoosterDayState | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const src = raw as { dayKey?: unknown; purchases?: unknown; byKey?: unknown };
+  const dayKey = utcDayOrNull(src.dayKey);
+  if (!dayKey) return null;
+  const byKey: Record<string, string> = {};
+  if (src.byKey && typeof src.byKey === 'object') {
+    for (const [key, value] of Object.entries(src.byKey as Record<string, unknown>)) {
+      if (!getBoosterDefinition(key)) continue;
+      const iso = isoOrNull(value);
+      if (iso) byKey[key] = iso;
+    }
+  }
+  const purchases = Math.min(
+    BOOSTER_DAILY_LIMIT,
+    Math.max(Object.keys(byKey).length, Math.floor(safeNonNeg(src.purchases, 0)))
+  );
+  return { dayKey, purchases, byKey };
 }
 
 /**
@@ -1188,6 +1231,36 @@ function buildItemDropAlert(itemKey: string, source: ItemDropSource): GameAlert 
 }
 
 /**
+ * v1.9: гарантированный лишний предмет от бустера «Второй ролл».
+ *
+ * Не зависит от Math.random по шансу дропа: игрок заплатил чипы именно за
+ * гарантию. Редкость всё ещё случайна — это «второй ролл», а не выбор предмета.
+ * Флаг снимается только после успешной выдачи, чтобы сбой базы не съел покупку.
+ */
+async function grantSecondRollItem(
+  record: StoredPlayerRecord,
+  mode: 'supabase' | 'memory-fallback',
+  alerts: GameAlert[]
+): Promise<void> {
+  if (record.stats.secondRollReady !== true) return;
+  const item = pickConsumableByRarity(rollItemRarity());
+  try {
+    await grantItemToPlayer(record, mode, item.key, 'hack', 'second_roll');
+  } catch (err) {
+    console.warn('[boosters] second roll failed', (err as Error).message);
+    return;
+  }
+  record.stats.secondRollReady = false;
+  record.stats.hasNewItems = true;
+  alerts.push({
+    id: crypto.randomUUID(),
+    type: 'success',
+    title: `🎲 Второй ролл: ${item.name}`,
+    message: 'Бустер отработал — лишний предмет уже в инвентаре.',
+  });
+}
+
+/**
  * Ролл дропа ПОСЛЕ успешного исхода и запись. Возвращает выданный предмет.
  * Ошибка выдачи не ломает сам экшен: игрок просто не получает предмет и
  * уведомление, но взлом/контракт остаются засчитанными.
@@ -1302,10 +1375,21 @@ function isChannelBoostActive(record: StoredPlayerRecord, nowMs: number = Date.n
  * само поле не чистим: чистить его на каждом чтении — лишняя запись в jsonb.
  */
 function activeRegenBoostPct(record: StoredPlayerRecord, nowMs: number = Date.now()): number {
-  const until = Date.parse(String(record.stats.regenBoostUntil ?? ''));
-  if (!Number.isFinite(until) || until <= nowMs) return 0;
-  const cfg = getConsumableItem(ENERGY_DRINK_ITEM_KEY);
-  return cfg && cfg.effect.kind === 'regen' ? cfg.effect.pctBoost : 0;
+  let pct = 0;
+  // Напиток из инвентаря (+25%).
+  const drinkUntil = Date.parse(String(record.stats.regenBoostUntil ?? ''));
+  if (Number.isFinite(drinkUntil) && drinkUntil > nowMs) {
+    const cfg = getConsumableItem(ENERGY_DRINK_ITEM_KEY);
+    if (cfg && cfg.effect.kind === 'regen') pct += cfg.effect.pctBoost;
+  }
+  // v1.9: купленное «Турбо-ядро» (+40%). Складывается с напитком и Базой, а
+  // общий потолок держит computeDerivedStats (MAX_TOTAL_ENERGY_REGEN_BONUS).
+  const turboUntil = Date.parse(String(record.stats.turboRegenUntil ?? ''));
+  if (Number.isFinite(turboUntil) && turboUntil > nowMs) {
+    const turbo = getBoosterDefinition(BOOSTER_TURBO_KEY);
+    if (turbo && turbo.effect.kind === 'regen') pct += turbo.effect.pctBoost;
+  }
+  return pct;
 }
 
 /** v1.8: единственный активный пассивный эффект игрока (дубликаты не считаются). */
@@ -2867,7 +2951,20 @@ async function syncTimeAndRules(
     // Heat держим на пороге: ни блокировки, ни списания, ни алерта.
     record.heat = HEAT_PENALTY_THRESHOLD;
   }
-  if (!newbieProtection && record.heat > HEAT_PENALTY_THRESHOLD) {
+  // v1.9 «Крио-прогон»: пока щит жив, перегрев поглощается — Heat сбрасывается
+  // к 50 без штрафа, без потери Data и без блокировки. Иначе бустер был бы
+  // «отложенной бомбой»: штраф прилетел бы ровно через 10 минут.
+  const heatShieldMs = Date.parse(String(record.stats.heatShieldUntil ?? ''));
+  const heatShieldActive = Number.isFinite(heatShieldMs) && heatShieldMs > nowMs;
+  if (!newbieProtection && heatShieldActive && record.heat > HEAT_PENALTY_THRESHOLD) {
+    record.heat = HEAT_RESET_AFTER_PENALTY;
+    alerts.push({
+      id: crypto.randomUUID(),
+      type: 'success',
+      title: '🧊 Крио-прогон: патруль не заметил перегрев',
+      message: `Heat сброшен до ${HEAT_RESET_AFTER_PENALTY}, Data не потеряны, блокировки нет.`,
+    });
+  } else if (!newbieProtection && record.heat > HEAT_PENALTY_THRESHOLD) {
     const lostData = Math.floor(record.data * HEAT_PENALTY_DATA_LOSS_PCT);
     record.data = Math.max(0, record.data - lostData);
     record.heat = HEAT_RESET_AFTER_PENALTY;
@@ -5198,6 +5295,143 @@ export async function handleStoryClaim(
 }
 
 /**
+ * v1.9: состояние покупок бустеров на игровые сутки.
+ *
+ * Смена дня обнуляет и счётчик, и список типов: «вчерашний» крио не должен
+ * блокировать сегодняшний. Считаем по тому же dayKey (UTC+3), что и чиповый кап.
+ */
+function ensureBoosterDay(record: StoredPlayerRecord, dayKey: string): BoosterDayState {
+  const current = record.stats.boostersToday;
+  const valid =
+    current &&
+    typeof current === 'object' &&
+    current.dayKey === dayKey &&
+    current.byKey &&
+    typeof current.byKey === 'object';
+  if (!valid) {
+    record.stats.boostersToday = { dayKey, purchases: 0, byKey: {} };
+    return record.stats.boostersToday;
+  }
+  // Пересчитываем purchases по фактическим записям: цена слота не должна
+  // «теряться» из-за битого jsonb.
+  current.purchases = Math.min(BOOSTER_DAILY_LIMIT, Object.keys(current.byKey).length);
+  return current;
+}
+
+/**
+ * v1.9: выдать эффект купленного бустера.
+ *
+ * Все эффекты временные и не-доходные. Реген складывается с Базой и напитком
+ * аддитивно, а потолок ×2 держит computeDerivedStats — здесь его не обходим.
+ */
+function applyBoosterEffect(
+  record: StoredPlayerRecord,
+  booster: BoosterDefinition,
+  alerts: GameAlert[],
+  nowMs: number
+): void {
+  const effect = booster.effect;
+  if (effect.kind === 'regen') {
+    const previous = Date.parse(String(record.stats.turboRegenUntil ?? ''));
+    const fromMs = Math.max(nowMs, Number.isFinite(previous) ? previous : 0);
+    const untilMs = fromMs + effect.durationSec * 1000;
+    const regenBefore = Math.round(deriveStats(record, nowMs).energyRegenPerSec * 60 * 10) / 10;
+    record.stats.turboRegenUntil = new Date(untilMs).toISOString();
+    const regenAfter = Math.round(deriveStats(record, nowMs).energyRegenPerSec * 60 * 10) / 10;
+    const untilLabel = new Date(untilMs).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+    alerts.push({
+      id: crypto.randomUUID(),
+      type: 'success',
+      title: `⚙️ ${booster.name} включён`,
+      message: `Реген ${regenBefore} → ${regenAfter} CPU/мин до ${untilLabel}. Выше ×2 от базы не поднимается.`,
+    });
+    return;
+  }
+  if (effect.kind === 'heat') {
+    const before = record.heat;
+    record.heat = Math.max(0, record.heat - effect.relief);
+    const previous = Date.parse(String(record.stats.heatShieldUntil ?? ''));
+    const fromMs = Math.max(nowMs, Number.isFinite(previous) ? previous : 0);
+    record.stats.heatShieldUntil = new Date(fromMs + effect.shieldSec * 1000).toISOString();
+    alerts.push({
+      id: crypto.randomUUID(),
+      type: 'success',
+      title: `🧊 ${booster.name} включён`,
+      message: `Heat ${before} → ${record.heat}. ${Math.round(effect.shieldSec / 60)} минут перегрев поглощается без штрафа.`,
+    });
+    return;
+  }
+  record.stats.secondRollReady = true;
+  alerts.push({
+    id: crypto.randomUUID(),
+    type: 'success',
+    title: `🎲 ${booster.name} заряжен`,
+    message: 'Следующий успешный взлом даст второй предмет. Эффект сгорит вместе с ним.',
+  });
+}
+
+/**
+ * v1.9 «Три бустера дня»: покупка бустера за чипы.
+ *
+ * Цена зависит от ПОРЯДКА покупки (10 → 15 → 20), а не от типа бустера: три
+ * покупки за день стоят 45 чипов и остаются стоком для избытка чипов, а не
+ * ежедневным налогом. Всё в одном заходе под мьютексом игрока: при нехватке
+ * чипов, повторе типа или исчерпанном лимите не списывается НИЧЕГО.
+ */
+export async function handleBoosterPurchase(
+  user: VerifiedTelegramUser,
+  boosterKey: string,
+  pendingClicks = 0
+): Promise<ApiSyncResponse> {
+  return withPlayerLock(user.tgId, async () => {
+    const { record, mode } = await loadPlayerRecord(user);
+    const alerts: GameAlert[] = [];
+    await syncTimeAndRules(record, mode, alerts);
+    const appliedClicks = await applyPendingClicks(record, mode, pendingClicks, 20);
+
+    const nowMs = Date.now();
+    const booster = getBoosterDefinition(boosterKey);
+    if (!booster) throw new Error('Такого бустера нет');
+
+    const state = ensureBoosterDay(record, getGameDayKey(nowMs));
+    if (state.purchases >= BOOSTER_DAILY_LIMIT) {
+      throw new Error(
+        `Лимит на сегодня: ${BOOSTER_DAILY_LIMIT} бустера в сутки (всего ${boosterDayTotalPrice()} чипов) — приходи после смены дня`
+      );
+    }
+    if (state.byKey[booster.key]) {
+      throw new Error(`«${booster.name}» уже куплен сегодня — второй раз нельзя`);
+    }
+    const price = boosterPriceForPurchase(state.purchases);
+    if (price === null) throw new Error('Лимит бустеров на сегодня исчерпан');
+    if (record.chips < price) {
+      throw new Error(`Не хватает чипов: нужно ${price}, в кошельке ${record.chips}`);
+    }
+
+    // Списываем и выдаём эффект одним заходом: откат не нужен, потому что до
+    // этой строки ничего не менялось, а после — только чистые присваивания.
+    record.chips -= price;
+    state.purchases += 1;
+    state.byKey[booster.key] = new Date(nowMs).toISOString();
+    applyBoosterEffect(record, booster, alerts, nowMs);
+
+    const left = Math.max(0, BOOSTER_DAILY_LIMIT - state.purchases);
+    alerts.push({
+      id: crypto.randomUUID(),
+      type: 'success',
+      title: `🛒 Куплено: ${booster.name} за ${price} чипов`,
+      message:
+        left > 0
+          ? `Осталось покупок сегодня: ${left}. Следующая будет стоить ${boosterPriceForPurchase(state.purchases)} чипов.`
+          : 'Это была последняя покупка дня.',
+    });
+
+    await savePlayerCore(record, mode);
+    return buildResponse(record, mode, alerts, 0, 0, appliedClicks);
+  });
+}
+
+/**
  * v6.2 — АКТИВНЫЙ ВЗЛОМ.
  *
  * Два действия:
@@ -5355,6 +5589,9 @@ export async function handleHackAction(
     // Тапы сюда не относятся: дропа с тапов не существует.
     if (safeHits > 0) {
       await rollAndGrantLoot(record, mode, alerts, 'hack', { difficulty: difficulty.key });
+      // v1.9: купленный «Второй ролл» — гарантированный лишний предмет сверх
+      // обычного дропа. Флаг сгорает здесь же: это одноразовый эффект.
+      await grantSecondRollItem(record, mode, alerts);
     }
 
     await savePlayerCore(record, mode, undefined, expectedData);
