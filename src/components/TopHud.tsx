@@ -18,7 +18,7 @@ const InventoryScreen = React.lazy(async () => ({
   default: (await import('./InventoryScreen')).InventoryScreen,
 }));
 
-/** Общий каркас кнопок пары «Инвентарь + Косметика»: 44×44, свечение из CSS. */
+/** Общий каркас квадратных кнопок шапки («Снаряжение» и соседи): 44×44, свечение из CSS. */
 const HUD_GLOW_BUTTON =
   'hud-glow grid size-11 place-items-center rounded-xl border bg-[var(--ui-panel)] transition active:scale-95 cursor-pointer';
 
@@ -32,7 +32,7 @@ const HUD_GLOW_BUTTON =
  * Что стало:
  *   • один блок валют (Data / Crypto / Чипы / Rep) — это ЧТЕНИЕ, а не навигация;
  *   • интерактивных элементов в HUD ровно шесть: профиль, пара
- *     «Инвентарь + Косметика», бонус, обучение и сезонный леденец (он живёт
+ *     «Снаряжение», бонус, обучение и сезонный леденец (он живёт
  *     внутри плитки Data, потому что это событие, а не раздел меню);
  *   • инвентарь (v1.1) — заметная, но пока пустая заготовка: кнопка рядом с
  *     блоком уровня, экран-заглушка;
@@ -105,6 +105,17 @@ export const TopHud: React.FC = () => {
 
   const heatPct = Math.min(100, Math.max(0, player.heat));
   const heatRisk = player.heat >= 75;
+
+  // v1.9: бейдж «Снаряжения» — сколько предметов лежит в шите прямо сейчас.
+  // Считаем количество, а не типы: игрок видит «3 предмета», даже если это
+  // три стопки одного расходника. Типы ограничены 12 слотами на сервере.
+  const inventoryItemCount = (player.items ?? []).reduce(
+    (sum, stack) => sum + Math.max(0, Math.floor(Number(stack.qty) || 0)),
+    0
+  );
+  const inventoryBadge = inventoryItemCount > 99 ? '99+' : String(inventoryItemCount);
+  const inventoryTitle =
+    inventoryItemCount > 0 ? `Снаряжение: ${inventoryItemCount} предметов` : 'Снаряжение: пока пусто';
 
   const currencies = [
     {
@@ -195,19 +206,31 @@ export const TopHud: React.FC = () => {
           </Link>
 
           <div className="flex shrink-0 items-center gap-1.5">
-            {/* v1.1: инвентарь. Кнопка рядом с блоком уровня (аватар / «УР. N» /
-                локация), заметно подсвечивается токенами темы (.hud-glow),
-                тап-таргет 44×44. Открывает экран-заготовку, механики нет. */}
+            {/* v1.9: «Снаряжение» — единственная дверь в инвентарь. Иконка
+                стоит четвёртой в ряду квадратов справа от блока «УР / улица»
+                (она же первая из трёх: снаряжение, подарок, обучение), поэтому
+                лимит интерактива HUD (6) не растёт — новых кнопок нет.
+                Бейдж показывает, сколько предметов лежит в шите: игрок видит
+                повод зайти, не открывая панель. Точка нового дропа — CSS. */}
             <button
               type="button"
               onClick={() => setInventoryOpen(true)}
               data-qa="hud-inventory"
               data-new={player.stats.hasNewItems ? '' : undefined}
-              aria-label="Инвентарь"
-              className={`${HUD_GLOW_BUTTON} hud-glow--primary text-[var(--ui-primary)]`}
+              aria-label={inventoryTitle}
+              title={inventoryTitle}
+              className={`${HUD_GLOW_BUTTON} hud-glow--primary relative text-[var(--ui-primary)]`}
             >
               <PackageIcon className="h-4 w-4" />
-              <span className="hud-glow__dot" aria-hidden="true" />
+              {inventoryItemCount > 0 && (
+                <span
+                  data-qa="hud-inventory-badge"
+                  aria-hidden="true"
+                  className="absolute -right-1.5 -top-1.5 grid min-w-[18px] place-items-center rounded-full border border-[rgba(var(--ui-primary-rgb),0.55)] bg-[var(--ui-primary)] px-1 font-num text-[11px] font-bold leading-[16px] text-[var(--ui-on-primary)]"
+                >
+                  {inventoryBadge}
+                </span>
+              )}
             </button>
             {/* v1.7: двери в косметику в HUD больше нет. Оформление — цельная
                 тема, а не набор деталей: пока тема одна, выбирать нечего, и

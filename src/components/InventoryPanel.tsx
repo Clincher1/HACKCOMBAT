@@ -54,7 +54,7 @@ export const InventoryPanel: React.FC = () => {
             <div className="flex items-center gap-2">
               <Sparkles className="h-4 w-4 text-[var(--ui-primary)]" />
               <h2 id="inventory-title" className="font-display text-[16px] font-extrabold text-white">
-                Инвентарь профиля
+                Коллекция наград
               </h2>
             </div>
             <p className="mt-1.5 text-[11px] leading-relaxed text-slate-400">
@@ -71,7 +71,7 @@ export const InventoryPanel: React.FC = () => {
 
       {items.length === 0 ? (
         <div className="rounded-2xl border border-slate-800 bg-[var(--ui-panel)] p-5 text-center text-[13px] text-slate-400">
-          Инвентарь синхронизируется…
+          Коллекция синхронизируется…
         </div>
       ) : (
         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">

@@ -1183,7 +1183,7 @@ async function grantItemToPlayer(
   const occupiesNewSlot = getItemQty(record, itemKey) === 0;
   const usedSlots = Object.keys(record.items ?? {}).filter((key) => getItemQty(record, key) > 0).length;
   if (occupiesNewSlot && usedSlots >= INVENTORY_SLOT_CAP) {
-    throw new Error('Инвентарь заполнен: все 12 слотов заняты');
+    throw new Error('Снаряжение заполнено: все 12 слотов заняты');
   }
   const nowIso = new Date().toISOString();
   const storage = itemStorageMode(mode);
@@ -1292,7 +1292,7 @@ function buildItemDropAlert(itemKey: string, source: ItemDropSource): GameAlert 
     // v1.8: пассив не применяют — иначе подсказка вела бы в тупик.
     message: cfg?.passive
       ? `${rarity} дроп ${where}. Пассив уже работает — применять не нужно.`
-      : `${rarity} дроп ${where}. Примени в инвентаре.`,
+      : `${rarity} дроп ${where}. Примени в «Снаряжении».`,
   };
 }
 

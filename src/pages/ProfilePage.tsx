@@ -1,6 +1,5 @@
 import { Award, BookOpen, Cog, Crown, Edit3, Gem, Globe, Scale, Sparkles, Trophy, Volume2, VolumeX } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
 import {
   ACHIEVEMENTS_CONFIG,
   PUBLIC_ACHIEVEMENTS_COUNT,
@@ -23,7 +22,7 @@ import { getGameDayKey, getPrestigeMultiplier, getPrestigeRequiredLevel } from '
 import { PRESTIGE_ONE_LINER, prestigeBonusLabel } from '../../shared/prestige.config';
 import type { LeaderboardSort } from '../../shared/types';
 import { useGame } from '../context/GameContext';
-import { AvatarFallbackIcon, CircleBulletIcon, GlassesIcon, PackageIcon, RepIcon, SparkIcon, TrophyIcon } from '../components/ui-icons';
+import { AvatarFallbackIcon, CircleBulletIcon, GlassesIcon, RepIcon, SparkIcon, TrophyIcon } from '../components/ui-icons';
 import { formatCompact } from '../lib/format';
 
 export const ProfilePage: React.FC = () => {
@@ -45,10 +44,10 @@ export const ProfilePage: React.FC = () => {
     soundMuted,
     toggleSound,
   } = useGame();
-  const [searchParams] = useSearchParams();
-  const [tab, setTab] = useState<'leaderboard' | 'achievements' | 'collection' | 'inventory'>(
-    searchParams.get('tab') === 'inventory' ? 'inventory' : 'leaderboard'
-  );
+  // v1.9: вкладки «Инвентарь» больше нет — расходники живут в шите «Снаряжение»
+  // на столе (иконка в шапке HUD). Профиль остаётся про рейтинг, ачивки и
+  // коллекцию полученных наград: одна дверь вместо двух.
+  const [tab, setTab] = useState<'leaderboard' | 'achievements' | 'collection'>('leaderboard');
   const [publicProfileId, setPublicProfileId] = useState<string | null>(null);
   const [roosterBurstId, setRoosterBurstId] = useState(0);
   const [fishBurstId, setFishBurstId] = useState(0);
@@ -61,11 +60,6 @@ export const ProfilePage: React.FC = () => {
   useEffect(() => {
     if (tab === 'leaderboard') void refreshLeaderboard();
   }, [refreshLeaderboard, tab]);
-
-  useEffect(() => {
-    const requestedTab = searchParams.get('tab') === 'inventory' ? 'inventory' : null;
-    if (requestedTab && tab !== requestedTab) setTab(requestedTab);
-  }, [searchParams, tab]);
 
   // Крик рамки — короткий локальный cosmetic-эффект: он не вызывает API,
   // не тратит ресурсы и срабатывает только для подарочного профиля игрока.
@@ -393,8 +387,8 @@ export const ProfilePage: React.FC = () => {
         </div>
       </div>
 
-      {/* Вкладки рейтинга, достижений, коллекции и постоянного инвентаря */}
-      <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+      {/* Вкладки рейтинга, достижений и коллекции наград (v1.9: три, без инвентаря) */}
+      <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
         <button
           type="button"
           onClick={() => setTab('leaderboard')}
@@ -432,19 +426,6 @@ export const ProfilePage: React.FC = () => {
         >
           <TrophyIcon className="h-4 w-4" />
           <span>Коллекция</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setTab('inventory')}
-          className={`py-2 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 border transition cursor-pointer ${
-            tab === 'inventory'
-              ? 'bg-amber-400/18 border-amber-300 text-amber-200'
-              : 'bg-[var(--ui-panel)] border-slate-800 text-slate-400'
-          }`}
-        >
-          <PackageIcon className="h-4 w-4" />
-          <span>Инвентарь</span>
         </button>
       </div>
 
@@ -698,11 +679,11 @@ export const ProfilePage: React.FC = () => {
       ) : tab === 'achievements' ? (
         <AchievementsPanel />
       ) : tab === 'collection' ? (
-        <>
-        </>
-      ) : (
+        // v1.9: панель наград переехала под «Коллекцию» — раньше она была
+        // единственным содержимым удалённой вкладки «Инвентарь». Так механика
+        // «показать/скрыть в витрине» остаётся, а дверей в инвентарь — одна.
         <InventoryPanel />
-      )}
+      ) : null}
 
       {/* Визуальная шкала «Белый хакинг ←→ Чёрный хакинг» */}
       <div className="rounded-2xl bg-[var(--ui-panel)] border border-slate-800 p-4 space-y-2.5">

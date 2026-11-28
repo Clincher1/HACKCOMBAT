@@ -1090,7 +1090,7 @@ const journal = () => {
   check(
     'UI: пустое состояние осталось (существующая заглушка)',
     screen.includes('data-qa="inventory-empty"') &&
-      screen.includes("'Инвентарь пуст'") &&
+      screen.includes("'Снаряжение пусто'") &&
       /Предметы появятся позже/.test(screen)
   );
   check('UI: тап-таргеты ≥ 44 px у кнопок «Применить» и закрытия', screen.includes('min-h-[44px]') && screen.includes('min-h-[44px] w-full'));
@@ -1115,10 +1115,12 @@ const journal = () => {
 
   // ── 3.15. UI пакета C: 12 слотов, «Использовать», таймер, свечение ──────
   check(
-    'UI: сетка из 12 слотов (INVENTORY_SLOT_CAP) и пустые клетки',
+    'UI: ёмкость 12 слотов, пустые слоты — одной строкой (не рамками)',
     screen.includes('INVENTORY_SLOT_CAP') &&
-      screen.includes('Array.from({ length: INVENTORY_SLOT_CAP }') &&
-      screen.includes('data-qa="inventory-slot-empty"') &&
+      screen.includes('data-qa="inventory-empty-slots"') &&
+      screen.includes('Свободно слотов:') &&
+      screen.includes('freeSlots') &&
+      !screen.includes('data-qa="inventory-slot-empty"') &&
       consumables.INVENTORY_SLOT_CAP === 12
   );
   check(
@@ -1161,7 +1163,71 @@ const journal = () => {
   );
   check(
     'сервер: лимит 12 слотов проверяется до выдачи предмета',
-    fs.readFileSync(path.join(REPO, 'api/_lib/gameEngine.ts'), 'utf8').includes('Инвентарь заполнен: все 12 слотов заняты')
+    fs.readFileSync(path.join(REPO, 'api/_lib/gameEngine.ts'), 'utf8').includes('Снаряжение заполнено: все 12 слотов заняты')
+  );
+
+  // ── 3.16. UX-фикс v1.9: шит «Снаряжение» и одна точка входа ─────────────
+  const sheet = fs.readFileSync(path.join(REPO, 'src/components/InventoryScreen.tsx'), 'utf8');
+  const modal = fs.readFileSync(path.join(REPO, 'src/components/ModalFrame.tsx'), 'utf8');
+  const profilePage = fs.readFileSync(path.join(REPO, 'src/pages/ProfilePage.tsx'), 'utf8');
+
+  check(
+    'шит: прижат к низу и не выше 70 % вьюпорта, внутренний скролл',
+    sheet.includes('flex items-end justify-center') &&
+      sheet.includes('max-h-[70vh]') &&
+      sheet.includes('overflow-hidden rounded-t-3xl') &&
+      sheet.includes('overflow-y-auto overscroll-contain') &&
+      // шапка (крестик) — вне прокручиваемой зоны
+      sheet.indexOf('data-qa="inventory-close"') < sheet.indexOf('data-qa="inventory-scroll"')
+  );
+  check(
+    'шит: закрытие крестиком, тапом по затемнению, свайпом за ручку и history back',
+    sheet.includes('data-qa="inventory-close"') &&
+      sheet.includes('onBackdropClick={onClose}') &&
+      sheet.includes('onDragClose={onClose}') &&
+      /window\.history\.pushState\(/.test(sheet) &&
+      sheet.includes("window.addEventListener('popstate'") &&
+      sheet.includes('window.history.back()') &&
+      // запись истории снимается при обычном закрытии, чтобы стопка не росла
+      sheet.includes('INVENTORY_HISTORY_FLAG')
+  );
+  check(
+    'каркас модалов: оверлей и свайп — опциональные пропы, остальные окна не тронуты',
+    modal.includes('onBackdropClick?: () => void') &&
+      modal.includes('onDragClose?: () => void') &&
+      modal.includes('dragListener={false}') &&
+      modal.includes('data-qa="modal-drag-handle"') &&
+      modal.includes('dragControls.start(event)') &&
+      // без пропов поведение прежнее
+      modal.includes('drag={onDragClose ? \'y\' : false}')
+  );
+  check(
+    'HUD: бейдж количества предметов на иконке «Снаряжения»',
+    hud.includes('data-qa="hud-inventory-badge"') &&
+      hud.includes('inventoryItemCount') &&
+      hud.includes('Снаряжение') &&
+      hud.includes('title={inventoryTitle}')
+  );
+  check(
+    'профиль: вкладки «Инвентарь» больше нет — одна точка входа',
+    !profilePage.includes("setTab('inventory')") &&
+      !profilePage.includes("'collection' | 'inventory'") &&
+      !profilePage.includes('>Инвентарь<') &&
+      profilePage.includes('setTab(\'collection\')')
+  );
+  check(
+    'UI: «Снаряжение» — имя во всём интерфейсе (экран и HUD)',
+    sheet.includes("INVENTORY_SHEET_TITLE = 'Снаряжение'") &&
+      hud.includes('Снаряжение') &&
+      !screen.includes("'Инвентарь'")
+  );
+  check(
+    'UI: применение, таймер и пассивная карточка не тронуты (пакет C)',
+    sheet.includes('data-qa="inventory-effect-timer"') &&
+      sheet.includes('stats.regenBoostUntil') &&
+      sheet.includes('item.passive === true || !item.usable') &&
+      sheet.includes('Дубликаты не стакаются') &&
+      sheet.includes("apiRequest<ApiSyncResponse>('/api/inventory', 'POST', { action: 'use', itemKey })")
   );
 
   const assetsDir = path.join(REPO, 'dist/assets');
