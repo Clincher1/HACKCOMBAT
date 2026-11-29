@@ -17,6 +17,7 @@ import inventory from './_routes/inventory';
 import lollipop from './_routes/lollipop';
 import leaderboard from './_routes/leaderboard';
 import missions from './_routes/missions';
+import modules from './_routes/modules';
 import pets from './_routes/pets';
 import ping from './_routes/ping';
 import profile from './_routes/profile';
@@ -62,6 +63,7 @@ const routes: Record<string, Handler> = {
   leaderboard,
   lollipop,
   missions,
+  modules,
   pets,
   ping,
   profile,

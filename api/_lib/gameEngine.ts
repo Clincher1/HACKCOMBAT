@@ -5,11 +5,19 @@ import { ACHIEVEMENTS_CONFIG, ACHIEVEMENTS_BY_KEY } from '../../shared/achieveme
 import { BACKDROPS_CONFIG, isBackdropKey } from '../../shared/backdrops.config';
 import { isNewbieProtectionActive, newPlayerSnapshotFromCounters } from '../../shared/onboarding.config';
 import {
+  isCpuUpkeepV1Enabled,
   isGameplayV3Enabled,
   isReferralV1Enabled,
   isRetentionV1Enabled,
   isWorldV2Enabled,
 } from '../../shared/config';
+import {
+  cardCpuUpkeep,
+  isModuleTogglable,
+  moduleUpkeep,
+  resolveCpuModules,
+  sanitizeCpuOff,
+} from '../../shared/modules.config';
 import { isContractReady } from '../../shared/economy.config';
 // v1: объявление о перезапуске — серверный конфиг, в клиентский бандл не идёт.
 import { LAUNCH_ANNOUNCEMENT, LAUNCH_ANNOUNCEMENT_ID } from '../../shared/launch.config';
@@ -696,6 +704,9 @@ function normalizeStats(raw: unknown): PlayerProgressStats {
       )
     ).slice(0, max);
   };
+  // v2.2: белый список переключаемых модулей — мусор из jsonb не должен
+  // влиять на доход, а Комфорт и вовсе не выключается.
+  const togglableModuleKeys = new Set(CARDS_CONFIG.filter(isModuleTogglable).map((c) => c.key));
   const inventoryOwned = Array.from(
     new Set([FIRST_DONUT_ITEM_KEY, ...keyArr(src.inventoryOwned)])
   );
@@ -866,6 +877,15 @@ function normalizeStats(raw: unknown): PlayerProgressStats {
     // (и «пока тебя не было» никогда не сработает).
     // ------------------------------------------------------------------
     lastSeenAt: isoOrNull(src.lastSeenAt),
+    // v2.2 (флаг CPU_UPKEEP_V1): выключенные модули. Без этой строки поле
+    // молча терялось бы при каждой записи — normalizeStats белый список.
+    cpuOff: Array.from(
+      new Set(
+        (Array.isArray(src.cpuOff) ? src.cpuOff : [])
+          .map((key) => String(key))
+          .filter((key) => togglableModuleKeys.has(key))
+      )
+    ).slice(0, 48),
     pendingOffline: normalizePendingOffline(src.pendingOffline),
     lastOfflineClaimAt: isoOrNull(src.lastOfflineClaimAt),
     lastDailyClaim: utcDayOrNull(src.lastDailyClaim),
@@ -2022,6 +2042,9 @@ function deriveStats(record: StoredPlayerRecord, nowMs: number = Date.now()): De
     // v3.0 (пакет F): абсолютные прибавки за тиры и рубежи уровней. Только
     // сумма журнала — никаких множителей и никакого влияния на реген.
     flatBonuses: flatBonusTotals(record.stats.flatBonuses),
+    // v2.2: при выключенном флаге cpuOff = undefined → поведение прежнее,
+    // в ответе нет полей cpuReserved/cpuFree, клиент не рисует переключатели.
+    cpuOff: isCpuUpkeepV1Enabled() ? sanitizeCpuOff(record.cards, record.stats.cpuOff) : undefined,
     pets: record.pets.map((p) => {
       const cfg = PETS_CONFIG.find((c) => c.key === p.key);
       const hunger = cfg
@@ -2951,10 +2974,14 @@ async function syncTimeAndRules(
   const derived = deriveStats(record);
 
   // 1. Восстановление энергии (базово 1 Energy / 3 сек, «Кофемашина» ускоряет)
+  // v2.2: включённые модули держат часть потолка. Энергия, уже накопленная
+  // сверх свободного остатка, не сгорает (её можно потратить), но реген выше
+  // свободного остатка не идёт — иначе резерв не значил бы ничего.
+  const regenCeiling = Math.max(derived.cpuFree ?? derived.maxEnergy, record.energy);
   const syncedEnergy = syncEnergy(
     record.energy,
     record.energyUpdated,
-    derived.maxEnergy,
+    regenCeiling,
     nowMs,
     derived.energyRegenPerSec
   );
@@ -4177,6 +4204,28 @@ export async function handleBuyCard(
     const nextLevel = currentLevel + 1;
     record.cards[card.key] = nextLevel;
 
+    // v2.2: свежий модуль включается сам, если влезает в резерв CPU. Если не
+    // влезает — он остаётся купленным и просто лежит выключенным: Data за него
+    // заплачены, но работает он только после того, как игрок освободит CPU.
+    // Баланс при этом не меняется — цена модуля та же.
+    if (isCpuUpkeepV1Enabled() && isModuleTogglable(card)) {
+      const knownOff = new Set(sanitizeCpuOff(record.cards, record.stats.cpuOff));
+      knownOff.delete(card.key);
+      record.stats.cpuOff = Array.from(knownOff);
+      const plan = resolveCpuModules(record.cards, record.stats.cpuOff, prevDerived.maxEnergy);
+      if (plan.off.has(card.key)) {
+        record.stats.cpuOff = [...Array.from(knownOff), card.key];
+        alerts.push({
+          id: crypto.randomUUID(),
+          type: 'warning',
+          title: `⚡ ${card.name}: не хватает CPU`,
+          message:
+            `Модулю нужно ${cardCpuUpkeep(card)} CPU, свободно ${plan.free}. ` +
+            'Он куплен и лежит в мастерской выключенным — включи его, когда освободишь CPU.',
+        });
+      }
+    }
+
     if (card.heatOnBuy) {
       record.heat += Math.round(card.heatOnBuy * prevDerived.heatMultiplier);
     }
@@ -4216,6 +4265,78 @@ export async function handleBuyCard(
       itemKey: card.key,
       itemLevel: nextLevel,
     });
+    return buildResponse(record, mode, alerts, 0, 0, appliedClicks);
+  });
+}
+
+/**
+ * v2.2: переключатель модуля (флаг CPU_UPKEEP_V1).
+ *
+ * Включение проверяет резерв, выключение — нет: вернуть CPU можно всегда.
+ * Купленные уровни, цена и доход не меняются — меняется только то, работает
+ * модуль или держит CPU в резерве.
+ */
+export async function handleSetModuleEnabled(
+  user: VerifiedTelegramUser,
+  cardKey: string,
+  enabled: boolean,
+  pendingClicks = 0
+): Promise<ApiSyncResponse> {
+  if (!isCpuUpkeepV1Enabled()) {
+    throw new Error('Управление модулями выключено');
+  }
+  return withPlayerLock(user.tgId, async () => {
+    const card = CARDS_CONFIG.find((c) => c.key === cardKey);
+    if (!card) throw new Error('Модуль не найден');
+
+    const { record, mode } = await loadPlayerRecord(user);
+    const baselineExpected = captureAtomicExpected(record);
+    const alerts: GameAlert[] = [];
+    await syncTimeAndRules(record, mode, alerts);
+    // Хвост неотправленных кликов приезжает тем же запросом (как в покупке) и
+    // фиксируется ДО валидации: отказ переключателя не должен съедать клики.
+    const appliedClicks = await applyPendingClicks(record, mode, pendingClicks, 20);
+    await savePlayerCore(
+      record,
+      mode,
+      undefined,
+      mode === 'supabase' ? baselineExpected.data : undefined,
+      mode === 'supabase' ? baselineExpected.energy : undefined
+    );
+
+    if (Math.floor(Number(record.cards[cardKey] ?? 0)) <= 0) {
+      throw new Error('Этот модуль ещё не куплен');
+    }
+    if (!isModuleTogglable(card)) {
+      throw new Error('Модули Комфорта работают всегда: они держат сам потолок CPU');
+    }
+
+    const nextOff = new Set(sanitizeCpuOff(record.cards, record.stats.cpuOff));
+    if (enabled) {
+      nextOff.delete(cardKey);
+      // Потолок не зависит от переключателей (Комфорт всегда включён),
+      // поэтому проверку можно делать на том же derived, без второго прохода.
+      const plan = resolveCpuModules(record.cards, Array.from(nextOff), deriveStats(record).maxEnergy);
+      if (plan.off.has(cardKey)) {
+        throw new Error(
+          `Не хватает CPU: модулю нужно ${moduleUpkeep(cardKey)}, свободно ${plan.free}. ` +
+            'Выключи другой модуль — купленные уровни никуда не денутся.'
+        );
+      }
+    } else {
+      nextOff.add(cardKey);
+    }
+    record.stats.cpuOff = Array.from(nextOff);
+
+    // Резерв поменялся — меняется и предел регена, поэтому синк обязателен.
+    await syncTimeAndRules(record, mode, alerts);
+    await savePlayerCore(
+      record,
+      mode,
+      undefined,
+      mode === 'supabase' ? baselineExpected.data : undefined,
+      mode === 'supabase' ? baselineExpected.energy : undefined
+    );
     return buildResponse(record, mode, alerts, 0, 0, appliedClicks);
   });
 }
@@ -6429,6 +6550,8 @@ export async function handleGlobalHackPrestige(
     // Питомцы, «База», Чипы, Тир, скины, Crypto и достижения — сохраняются навсегда.
     // Для Supabase все эти изменения и удаление owned rows проходят одной RPC.
     record.cards = {};
+    // v2.2: карточки сброшены — список выключенных модулей больше не про что.
+    record.stats.cpuOff = [];
     record.team = [];
     record.activeMissions = [];
     record.data = 0;

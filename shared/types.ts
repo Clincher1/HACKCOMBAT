@@ -655,6 +655,12 @@ export interface PlayerProgressStats {
    */
   hacksByTier: Record<string, number>;
   /**
+   * v2.2 (флаг CPU_UPKEEP_V1): ключи модулей, которые игрок выключил вручную.
+   * Живёт в существующем players.stats jsonb — миграции не требуется.
+   * Нет поля = все купленные модули включены (прежнее поведение).
+   */
+  cpuOff?: string[];
+  /**
    * v1: id объявления о перезапуске, которое игрок уже видел
    * (shared/launch.config.ts). undefined = ещё не видел → покажем на init.
    * Живёт в существующем players.stats jsonb — миграции не требуется.
@@ -877,6 +883,16 @@ export interface DerivedStats {
   flatMaxEnergy: number;
   /** v3.0 (пакет F): абсолютная прибавка к силе тапа с уровневых рубежей. */
   flatClickPower: number;
+  /**
+   * v2.2 (флаг CPU_UPKEEP_V1): сколько CPU держат включённые модули.
+   * Поля присутствуют ТОЛЬКО когда флаг включён — клиент по их наличию и
+   * понимает, что механика жива, и не тащит в бандл отдельный проброс флагов.
+   */
+  cpuReserved?: number;
+  /** v2.2: сколько CPU осталось свободным (потолок минус резерв). */
+  cpuFree?: number;
+  /** v2.2: upkeep самого дешёвого ещё не купленного модуля — «до следующего». */
+  cpuNextModule?: number;
 }
 
 export interface PlayerState {
