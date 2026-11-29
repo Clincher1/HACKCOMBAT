@@ -34,7 +34,7 @@ import { economyModifiers } from '../../shared/locations';
 import { getDailyTaskDefinition } from '../../shared/dailyTasks.config';
 import { resolveEquippedSkins } from '../../shared/skins.config';
 import { cyberSound } from '../lib/sound';
-import { trackFunnel } from '../lib/analytics';
+import { reportClientError, trackFunnel } from '../lib/analytics';
 import { markWeeklyGoalClaimFailed, markWeeklyGoalClaimed } from '../lib/weeklyTelemetry';
 import { getGameWeekKey } from '../../shared/weeklyGoals.config';
 import { isOnboardingV2Enabled } from '../../shared/config';
@@ -632,6 +632,34 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Первичная загрузка профиля игрока. Ошибка не должна оставлять пустой экран:
   // пользователь получает понятный экран повтора, а не бесконечное ощущение
   // «игра зависла».
+  /**
+   * v2.2: ошибки, которые раньше уходили только в UI-алерт и терялись.
+   *
+   * До этого `client_error` был равен нулю за всё время: `retryInit` и `runAction`
+   * перехватывали исключение, показывали «Ошибка подключения» и молчали. Теперь
+   * такой отказ долетает до /api/track тем же путём, что и необработанные ошибки.
+   *
+   * Штатные отказы 4xx (нет Data, занят слот, цель не готова) НЕ отправляем:
+   * это нормальный диалог игрока с правилами, а не дефект клиента. Иначе шум
+   * съел бы потолок в 20 ошибок за сессию и утопил настоящие падения.
+   */
+  const reportCaughtError = useCallback((context: string, err: unknown): void => {
+    if (err instanceof ApiError) {
+      const status = Number(err.status) || 0;
+      if (status >= 400 && status < 500) return;
+    }
+    const message = err instanceof Error ? err.message : String(err);
+    reportClientError({
+      kind: 'error',
+      // Контекст в сообщении разделяет каналы: init/profile/apply, action:<key>.
+      message: `${context}: ${message}`.slice(0, 300),
+      url: typeof window === 'undefined' ? '' : window.location.href,
+      line: 0,
+      column: 0,
+      stack: err instanceof Error ? err.stack ?? '' : '',
+    });
+  }, []);
+
   const retryInit = useCallback((): Promise<void> => {
     // React StrictMode и двойной tap по кнопке retry не должны запускать два
     // параллельных /api/init для одного и того же игрока.
@@ -640,12 +668,17 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const request = (async () => {
       setLoading(true);
       setInitError(null);
+      // Стадия нужна телеметрии: падение профиля, самого /api/init и применение
+      // синка — три разные причины, и в отчёте их нельзя смешивать.
+      let stage: 'profile' | 'init' | 'apply' = 'profile';
       try {
         // Профиль (и ленивый чанк SDK Telegram) готовим до первого запроса:
         // сервер должен получить подписанный initData, а не гостя.
         setTgProfile(await initTelegramProfile());
+        stage = 'init';
         const res = await gameApi.init();
         setAlerts([]);
+        stage = 'apply';
         applyServerSync(res, true);
         // Воронка: профиль реально загрузился (а не «крутится спиннер»).
         trackFunnel('init_ok', {
@@ -654,6 +687,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
           fresh: res.player.totalClicks === 0 && res.player.totalMissions === 0,
         });
       } catch (err) {
+        reportCaughtError(`init:${stage}`, err);
         const message = err instanceof Error ? err.message : 'Не удалось загрузить профиль';
         setInitError(message);
         pushClientAlert({
@@ -676,7 +710,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     );
     return request;
-  }, [applyServerSync, pushClientAlert]);
+  }, [applyServerSync, pushClientAlert, reportCaughtError]);
 
   useEffect(() => {
     void retryInit();
@@ -870,6 +904,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
           applyServerSync(res);
           runActionHook(hooks?.onSuccess, res);
         } catch (err) {
+          reportCaughtError(`action:${key}`, err);
           if (clicksToSend > 0) {
             // Сервер отвечает ошибкой уже ПОСЛЕ того, как зафиксировал хвост кликов,
             // поэтому повторять их нельзя — иначе начислим дважды. Возвращаем в очередь
@@ -906,7 +941,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       );
       return task;
     },
-    [applyServerSync, pushClientAlert, scheduleFlush]
+    [applyServerSync, pushClientAlert, scheduleFlush, reportCaughtError]
   );
 
   /**
@@ -1194,6 +1229,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         applyServerSync(res);
         return res;
       } catch (err) {
+        reportCaughtError(`hack:${key}`, err);
         pushClientAlert({
           type: 'warning',
           title: 'Взлом отклонён',
@@ -1206,7 +1242,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setBusyKey(null);
       }
     },
-    [applyServerSync, pushClientAlert]
+    [applyServerSync, pushClientAlert, reportCaughtError]
   );
 
   const activateLollipop = useCallback(
@@ -1377,13 +1413,14 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setOfflineModalTaps(0);
       setOfflineModalRetention(false);
     } catch (err) {
+      reportCaughtError('offline:claim', err);
       pushClientAlert({
         type: 'warning',
         title: 'Не удалось забрать оффлайн',
         message: err instanceof Error ? err.message : 'Попробуй ещё раз чуть позже.',
       });
     }
-  }, [applyServerSync, pushClientAlert]);
+  }, [applyServerSync, pushClientAlert, reportCaughtError]);
 
   const dismissOfflineModal = useCallback(() => {
     const wasRetention = offlineModalRetention;
@@ -1399,6 +1436,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const res = await gameApi.retentionAction('reminder_opt_in', value);
         applyServerSync(res, false);
       } catch (err) {
+        reportCaughtError('retention:reminder', err);
         pushClientAlert({
           type: 'warning',
           title: 'Настройка не сохранилась',
@@ -1406,7 +1444,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         });
       }
     },
-    [applyServerSync, pushClientAlert]
+    [applyServerSync, pushClientAlert, reportCaughtError]
   );
 
   // v1.7: палитра берётся из активной ТЕМЫ (stats.themeId), а скин стола —
