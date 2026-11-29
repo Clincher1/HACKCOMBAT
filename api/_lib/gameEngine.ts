@@ -142,6 +142,13 @@ import {
   isWeeklyGoalKey,
 } from '../../shared/weeklyGoals.config';
 import {
+  emptyFlatBonuses,
+  flatBonusTotals,
+  grantFlatBonuses,
+  pendingFlatBonusGrants,
+  sanitizeFlatBonuses,
+} from '../../shared/flatBonuses.config';
+import {
   LOLLIPOP_BOOST_MS,
   canActivateLollipop,
   isLollipopActive,
@@ -797,6 +804,10 @@ function normalizeStats(raw: unknown): PlayerProgressStats {
       0,
       Math.min(WEEKLY_TROPHY_GOALS, Math.floor(safeNonNeg(src.weeklyGoalsDone, 0)))
     ),
+    // v3.0 (пакет F): журнал flat-бонусов. Тот же белый список — не перечислишь,
+    // поле молча потеряется на сейве, и бонусы начнут «выдаваться заново»
+    // каждый запрос (что безопасно, но бессмысленно).
+    flatBonuses: sanitizeFlatBonuses(src.flatBonuses),
     contracts: normalizeContractState(src.contracts),
     hackSession: normalizeHackSession(src.hackSession),
     lollipop: normalizeLollipopState(src.lollipop),
@@ -1676,6 +1687,33 @@ function ensureWeeklyGoals(
 }
 
 /**
+ * Flat-бонусы тиров и рубежей уровней (v3.0, пакет F).
+ *
+ * Идемпотентная выдача: функция возвращает журнал `stats.flatBonuses`, дописав
+ * в него только то, что уже положено по факту (открытые тиры 2–4 и каждый
+ * пройденный рубеж 5/10/…/60), но ещё не выдано. Повторный вызов на неизменном
+ * прогрессе не меняет ничего — поэтому её можно звать на каждом сохранении.
+ *
+ * Вызывается в двух местах: в `savePlayerCore` (любой ответ сервера идёт через
+ * сохранение, значит бонус попадает в тот же ответ) и явно в `syncTimeAndRules`,
+ * чтобы первый синк старого сейва создавал журнал даже без других действий.
+ */
+function ensureFlatBonuses(record: StoredPlayerRecord): void {
+  const level = getLevelProgress(Math.floor(safeNonNeg(record.xp, 0))).level;
+  const grants = pendingFlatBonusGrants(record.stats.flatBonuses, {
+    cardTier: record.cardTier,
+    level,
+  });
+  if (grants.tiers.length === 0 && grants.levels.length === 0) {
+    // Журнал всё равно должен существовать: пустой — это «выдано ноль», а не
+    // «поля нет». Иначе UI не отличит старого сейва от нового игрока.
+    if (!record.stats.flatBonuses) record.stats.flatBonuses = emptyFlatBonuses();
+    return;
+  }
+  record.stats.flatBonuses = grantFlatBonuses(record.stats.flatBonuses, grants);
+}
+
+/**
  * Прогресс недельной цели. Как и у целей дня, вызывается только из серверных
  * хендлеров после проверки действия; забранная цель прогресс не двигает.
  */
@@ -1980,6 +2018,9 @@ function deriveStats(record: StoredPlayerRecord, nowMs: number = Date.now()): De
     equippedAvatar: record.stats.equippedAvatar,
     baseUpgrades: record.baseUpgrades,
     cardTier: record.cardTier,
+    // v3.0 (пакет F): абсолютные прибавки за тиры и рубежи уровней. Только
+    // сумма журнала — никаких множителей и никакого влияния на реген.
+    flatBonuses: flatBonusTotals(record.stats.flatBonuses),
     pets: record.pets.map((p) => {
       const cfg = PETS_CONFIG.find((c) => c.key === p.key);
       const hunger = cfg
@@ -2541,6 +2582,9 @@ async function savePlayerCore(
   record.cardTier = Math.max(1, Math.min(4, Math.floor(safeNonNeg(record.cardTier, 1)) || 1));
   record.stats = normalizeStats(record.stats);
   ensurePermanentProfileInventoryGifts(record.stats, record.tgId);
+  // v3.0 (пакет F): выдача flat-бонусов до расчёта derived и до записи, чтобы
+  // новый тир/рубеж попадал в тот же ответ, а не «догонял» следующим синком.
+  ensureFlatBonuses(record);
 
   const derived = deriveStats(record);
 
@@ -3036,6 +3080,9 @@ async function syncTimeAndRules(
   ensureDailyGoals(record, getUtcDayKey(nowMs));
   // v2.0: недельная доска пересоздаётся на смене weekKey (понедельник, UTC+3).
   ensureWeeklyGoals(record, getGameWeekKey(nowMs));
+  // v3.0 (пакет F): журнал flat-бонусов. На первом синке старого сейва он
+  // создаётся по уже достигнутому прогрессу — тиры и уровни «догоняются» один раз.
+  ensureFlatBonuses(record);
   // Один короткий киберинцидент в сутки добавляет выбор, но не новую валюту
   // и не обязательный гринд. Сценарий фиксируется сервером до смены дня.
   ensureDailyIncident(record.stats, record.tgId, nowDayKey);

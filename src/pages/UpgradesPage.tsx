@@ -14,6 +14,7 @@ import {
 } from '../../shared/cards.config';
 import { BASE_UPGRADES_CONFIG } from '../../shared/base.config';
 import { computeDerivedStats } from '../../shared/mechanics';
+import { describeTierFlatBonus } from '../../shared/flatBonuses.config';
 import type { CardCategory } from '../../shared/types';
 import { BaseUpgradeList } from '../components/BaseUpgradeList';
 import { useGame } from '../context/GameContext';
@@ -137,6 +138,13 @@ export const UpgradesPage: React.FC = () => {
               </span>
             </div>
 
+            {/* v3.0 (пакет F): flat-бандл за открытый тир. Абсолютные прибавки —
+                Data/час и запас CPU, без единого процента. */}
+            <p data-qa="tier-flat-bonus" className="text-[11px] leading-relaxed text-slate-400">
+              <span className="font-bold text-[var(--ui-success)]">Инфраструктура:</span>{' '}
+              {describeTierFlatBonus(tierCfg.tier) ?? 'на Тире I бонуса нет — он идёт с Тира II'}
+            </p>
+
             {nextTierCfg ? (
               (() => {
                 const levelOk = player.derived.level >= nextTierCfg.requiredPlayerLevel;
@@ -185,6 +193,9 @@ export const UpgradesPage: React.FC = () => {
                         ? `ОТКРЫТЬ ТИР ${nextTierCfg.tier}`
                         : `Тир ${nextTierCfg.tier}: ${!levelOk ? `нужен Ур. ${nextTierCfg.requiredPlayerLevel}` : !chipsOk ? `нужно чипов: ${nextTierCfg.chipCost}` : 'нужно больше Data'}`}
                     </button>
+                    <p data-qa="tier-flat-bonus-next" className="text-[11px] text-slate-500">
+                      Включит: {describeTierFlatBonus(nextTierCfg.tier) ?? '—'}
+                    </p>
                     <p className="text-[11px] text-slate-500 text-center">
                       Чипы падают с завершённых контрактов во вкладке «Взломы»
                     </p>
@@ -277,6 +288,13 @@ export const UpgradesPage: React.FC = () => {
                     pets: player.pets,
                     baseUpgrades: player.baseUpgrades,
                     cardTier: player.cardTier,
+                    // v3.0: превью обязано считать с тем же flat-слоем, иначе
+                    // дельта к Data/ч и тапу была бы отрицательной «на ровном месте».
+                    flatBonuses: {
+                      dataPerHour: player.derived.flatDataPerHour,
+                      maxEnergy: player.derived.flatMaxEnergy,
+                      clickPower: player.derived.flatClickPower,
+                    },
                   });
               const dataGain = projectedDerived.dataPerHour - player.derived.dataPerHour;
               const tapGain = projectedDerived.clickPower - player.derived.clickPower;

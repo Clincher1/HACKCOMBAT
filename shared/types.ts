@@ -540,6 +540,29 @@ export interface WeeklyGoalState {
   days?: string[];
 }
 
+/**
+ * v3.0 (пакет F): журнал flat-бонусов за тиры и уровневые рубежи.
+ *
+ * Хранится в `stats.flatBonuses` и означает буквально «что уже начислено», а не
+ * «что положено»: выдача идемпотентна и не откатывается. Сумма журнала уходит в
+ * computeDerivedStats как АБСОЛЮТНЫЕ прибавки (Data/час, запас CPU, сила тапа),
+ * поэтому повторный синк не может ничего удвоить.
+ */
+export interface FlatBonusesState {
+  version: number;
+  /** Открытые тиры, бонус по которым уже выдан (2, 3, 4). */
+  tiers: number[];
+  /** Уровневые рубежи, бонус по которым уже выдан (5, 10, …, 60). */
+  levels: number[];
+}
+
+/** Сумма журнала: ровно то, что прибавляется к derived (без множителей). */
+export interface FlatBonusTotals {
+  dataPerHour: number;
+  maxEnergy: number;
+  clickPower: number;
+}
+
 export interface WeeklyGoalsState {
   version: 1;
   /** Ключ игровой недели вида YYYY-W48 (UTC+3, сброс в понедельник). */
@@ -654,6 +677,11 @@ export interface PlayerProgressStats {
    * сбрасывается со сменой недели — иначе трофей был бы недостижим.
    */
   weeklyGoalsDone?: number;
+  /**
+   * v3.0 (пакет F): выданные flat-бонусы тиров и уровневых рубежей. Старый сейв
+   * без поля получает журнал на первом же синке по уже достигнутому прогрессу.
+   */
+  flatBonuses?: FlatBonusesState;
   /** v6.1: контракты дня — пассивные цели на тапы, CPU Charge и Heat. */
   contracts?: ContractState;
   /** v6.2: текущая/последняя сессия взлома. */
@@ -843,6 +871,12 @@ export interface DerivedStats {
   prestigeMultiplier: number;
   cardTier: number;
   maxCardLevel: number;
+  /** v3.0 (пакет F): сколько Data/час даёт flat-слой (тиры), без множителей. */
+  flatDataPerHour: number;
+  /** v3.0 (пакет F): сколько ЗАПАСА CPU даёт flat-слой. Не скорость регена. */
+  flatMaxEnergy: number;
+  /** v3.0 (пакет F): абсолютная прибавка к силе тапа с уровневых рубежей. */
+  flatClickPower: number;
 }
 
 export interface PlayerState {
