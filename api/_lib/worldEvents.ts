@@ -53,3 +53,36 @@ const REFERRAL_CLIENT_SET: ReadonlySet<string> = new Set<string>([...REFERRAL_CL
 export function isReferralClientEvent(event: string): boolean {
   return REFERRAL_CLIENT_SET.has(event);
 }
+
+// ============================================================================
+// v2.1 — ТЕЛЕМЕТРИЯ НЕДЕЛЬНОЙ ДОСКИ
+// ----------------------------------------------------------------------------
+// Три события воронки недели (без единой правки экономики):
+//   weekly_board_view        — игрок открыл секцию «Недельные» (первый раз за
+//                              сессию, ключ недели уже пришёл с сервера);
+//   weekly_goal_claimed      — награда реально получена (сервер ответил 200),
+//                              в meta — код цели W1/W2/W3;
+//   weekly_goal_claim_failed — отказ RPC, в meta — тот же код цели и код
+//                              отказа (NOT_READY / ALREADY_CLAIMED / …).
+// Список отдельный: контракт воронки v5.3 (clientEvents.ts) не меняется.
+//
+// Миграция НЕ нужна: имена идут обычным путём client_events, SQL-функция
+// insert_client_event() принимает любое имя 1..64. Антифлуд там общий (5 c на
+// ЛЮБОЕ неворовочное событие), поэтому клиент сам разводит эти события по
+// времени — см. src/lib/weeklyTelemetry.ts (зазор WEEKLY_EVENT_GAP_MS).
+// ============================================================================
+
+export const WEEKLY_CLIENT_EVENTS = [
+  'weekly_board_view',
+  'weekly_goal_claimed',
+  'weekly_goal_claim_failed',
+] as const;
+
+export type WeeklyClientEventName = (typeof WEEKLY_CLIENT_EVENTS)[number];
+
+const WEEKLY_CLIENT_SET: ReadonlySet<string> = new Set<string>([...WEEKLY_CLIENT_EVENTS]);
+
+/** Является ли событие клиентской телеметрией недельной доски (v2.1). */
+export function isWeeklyClientEvent(event: string): boolean {
+  return WEEKLY_CLIENT_SET.has(event);
+}

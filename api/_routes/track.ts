@@ -19,7 +19,11 @@ import {
   type ApiRequest,
   type ApiResponse,
 } from '../_lib/http';
-import { isReferralClientEvent, isWorldFunnelEvent } from '../_lib/worldEvents';
+import {
+  isReferralClientEvent,
+  isWeeklyClientEvent,
+  isWorldFunnelEvent,
+} from '../_lib/worldEvents';
 
 /** 204 без тела: клиентская аналитика не ждёт данных, экономит трафик и парсинг. */
 function sendNoContent(res: ApiResponse): void {
@@ -65,7 +69,16 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   const isWorldStep = isWorldFunnelEvent(event);
   // v5.6: referral_first_session → тот же путь client_events, что и воронка.
   const isReferralEvent = isReferralClientEvent(event);
-  if (!isClientAnalyticsEvent(event) && !isWorldStep && !isReferralEvent && !isLegacyTelemetry(event)) {
+  // v2.1: телеметрия недельной доски (view / claimed / failed) — тоже
+  // client_events, но своим списком, чтобы не трогать контракт v5.3.
+  const isWeeklyEvent = isWeeklyClientEvent(event);
+  if (
+    !isClientAnalyticsEvent(event) &&
+    !isWorldStep &&
+    !isReferralEvent &&
+    !isWeeklyEvent &&
+    !isLegacyTelemetry(event)
+  ) {
     return sendBadRequest(res, 'event is not allowed');
   }
 
@@ -76,8 +89,9 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     return sendBadRequest(res, 'Не удалось подтвердить подпись initData');
   }
 
-  // Путь 1: аналитика в client_events (шаги воронки v5.3 + шаги мира v5.5).
-  if (isClientAnalyticsEvent(event) || isWorldStep || isReferralEvent) {
+  // Путь 1: аналитика в client_events (воронка v5.3, мир v5.5, рефералка v5.6,
+  // недельная доска v2.1).
+  if (isClientAnalyticsEvent(event) || isWorldStep || isReferralEvent || isWeeklyEvent) {
     const errorFields = readErrorFields(event, body.meta);
     if (errorFields === undefined) return sendBadRequest(res, 'client_error requires meta.message');
 

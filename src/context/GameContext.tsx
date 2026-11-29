@@ -35,6 +35,8 @@ import { getDailyTaskDefinition } from '../../shared/dailyTasks.config';
 import { resolveEquippedSkins } from '../../shared/skins.config';
 import { cyberSound } from '../lib/sound';
 import { trackFunnel } from '../lib/analytics';
+import { markWeeklyGoalClaimFailed, markWeeklyGoalClaimed } from '../lib/weeklyTelemetry';
+import { getGameWeekKey } from '../../shared/weeklyGoals.config';
 import { isOnboardingV2Enabled } from '../../shared/config';
 import { ONBOARDING_STEP_COUNT } from '../../shared/onboarding.config';
 import {
@@ -179,6 +181,29 @@ export interface GameContextValue {
   activeLocation: WorldLocation;
   /** v5.5: переезд. Сервер проверяет открытость локации по уровню. */
   setLocation: (locationId: string) => Promise<void>;
+}
+
+/**
+ * Необязательные наблюдатели результата действия (v2.1).
+ *
+ * Нужны телеметрии: runAction ловит отказ сам (алерт + перезапрос правды), а
+ * наружу отдаёт только void, поэтому «успех или отказ» знает лишь он. Хуки
+ * вызываются ПОСЛЕ применения синка/алерта и не могут испортить ни экономику,
+ * ни очередь: любое их исключение глушится, промис действия не отклоняется.
+ */
+interface ActionResultHooks {
+  onSuccess?: (res: ApiSyncResponse) => void;
+  onError?: (err: unknown) => void;
+}
+
+/** Вызов хука без права уронить игровой процесс. */
+function runActionHook<T>(hook: ((arg: T) => void) | undefined, arg: T): void {
+  if (!hook) return;
+  try {
+    hook(arg);
+  } catch {
+    // Наблюдатель (аналитика) молчит — игрок ничего не замечает.
+  }
 }
 
 function isMissionOutcomeAlert(alert: GameAlert): boolean {
@@ -799,7 +824,8 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       key: string,
       fn: (clicks: number) => Promise<ApiSyncResponse>,
       playUpgradeTone = false,
-      vibrate: 'none' | 'light' = 'none'
+      vibrate: 'none' | 'light' = 'none',
+      hooks?: ActionResultHooks
     ): Promise<void> => {
       // Один и тот же action не должен дважды попасть в очередь (double tap,
       // повторный клик по кнопке или быстрый ререндер не создают дубль).
@@ -842,6 +868,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
             scheduleFlush(CLICK_MIN_GAP_MS);
           }
           applyServerSync(res);
+          runActionHook(hooks?.onSuccess, res);
         } catch (err) {
           if (clicksToSend > 0) {
             // Сервер отвечает ошибкой уже ПОСЛЕ того, как зафиксировал хвост кликов,
@@ -862,6 +889,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
             title: 'Операция отклонена',
             message: err instanceof Error ? err.message : 'Ошибка запроса',
           });
+          runActionHook(hooks?.onError, err);
         } finally {
           busyKeyRef.current = null;
           setBusyKey(null);
@@ -1071,7 +1099,12 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
    * карточка возвращается в «Готово к забору» без перезагрузки экрана.
    */
   const runClaim = useCallback(
-    async (claimId: string, key: string, fn: (clicks: number) => Promise<ApiSyncResponse>): Promise<void> => {
+    async (
+      claimId: string,
+      key: string,
+      fn: (clicks: number) => Promise<ApiSyncResponse>,
+      hooks?: ActionResultHooks
+    ): Promise<void> => {
       setPendingClaims((prev) => {
         if (prev.has(claimId)) return prev;
         const next = new Set(prev);
@@ -1079,7 +1112,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return next;
       });
       try {
-        await runAction(key, fn, true, 'light');
+        await runAction(key, fn, true, 'light', hooks);
       } finally {
         setPendingClaims((prev) => {
           if (!prev.has(claimId)) return prev;
@@ -1118,8 +1151,23 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
    */
   const claimWeeklyGoal = useCallback(
     (goalIndex: number) =>
-      runClaim(`weekly-goal:${goalIndex}`, `weekly-goal:claim:${goalIndex}`, (clicks) =>
-        gameApi.claimWeeklyGoal(goalIndex, clicks)
+      runClaim(
+        `weekly-goal:${goalIndex}`,
+        `weekly-goal:claim:${goalIndex}`,
+        (clicks) => gameApi.claimWeeklyGoal(goalIndex, clicks),
+        {
+          // v2.1: телеметрия воронки недели. Событие уходит ТОЛЬКО после ответа
+          // сервера — «claimed» в отчёте значит реально начисленную награду, а
+          // отказ несёт код цели и код причины (NOT_READY / ALREADY_CLAIMED …).
+          onSuccess: (res) =>
+            markWeeklyGoalClaimed({
+              goalIndex,
+              week: res.player.stats.weeklyGoals?.weekKey ?? getGameWeekKey(),
+              level: res.player.derived.level,
+              done: res.player.stats.weeklyGoalsDone ?? 0,
+            }),
+          onError: (err) => markWeeklyGoalClaimFailed({ goalIndex, week: getGameWeekKey(), error: err }),
+        }
       ),
     [runClaim]
   );
