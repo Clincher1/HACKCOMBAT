@@ -20,6 +20,7 @@ import { getProfileFrame } from '../../shared/profileFrames.config';
 import { getSkinByKey } from '../../shared/skins.config';
 import { getGameDayKey, getPrestigeMultiplier, getPrestigeRequiredLevel } from '../../shared/mechanics';
 import { PRESTIGE_ONE_LINER, prestigeBonusLabel } from '../../shared/prestige.config';
+import { nextFlatLevelMilestone } from '../../shared/flatBonuses.config';
 import type { LeaderboardSort } from '../../shared/types';
 import { useGame } from '../context/GameContext';
 import { AvatarFallbackIcon, CircleBulletIcon, GlassesIcon, RepIcon, SparkIcon, TrophyIcon } from '../components/ui-icons';
@@ -99,6 +100,10 @@ export const ProfilePage: React.FC = () => {
     : 0;
   const chipsLeftToday = Math.max(0, CHIP_DAILY_CAP - chipsToday);
   const canPrestige = derived.level >= requiredPrestigeLevel;
+  // v3.0 (пакет F): flat-слой мог не прийти в старом ответе сервера — читаем
+  // мягко, чтобы строка рубежей не показывала undefined вместо нуля.
+  const flatMaxEnergy = Math.round(Number(derived.flatMaxEnergy) || 0);
+  const flatClickPower = Math.round((Number(derived.flatClickPower) || 0) * 10) / 10;
   const profileFrame = getProfileFrame(player.stats.equippedProfileFrame);
   const profileAvatarUrl = profileFrame.avatarUrl ?? tgProfile.photoUrl;
 
@@ -309,6 +314,24 @@ export const ProfilePage: React.FC = () => {
             <div className="text-[13px] font-bold text-[var(--ui-success)]">×{derived.prestigeMultiplier}</div>
           </div>
         </div>
+
+        {/*
+          v3.0 (пакет F): рубежи уровней — ОДНОЙ строкой рядом с уровнем.
+          Значения берём из derived (там уже сумма журнала), поэтому строка не
+          считает бонусы сама и не может разойтись с сервером. Надбавки
+          абсолютные: +50 запаса CPU каждые 5 уровней и +0.2 к тапу каждые 10.
+        */}
+        <p data-qa="profile-flat-levels" className="text-[11px] leading-relaxed text-slate-400">
+          <span className="font-bold text-[var(--ui-primary)]">Рубежи уровней:</span>{' '}
+          {flatMaxEnergy > 0 || flatClickPower > 0
+            ? `+${flatMaxEnergy} CPU · +${Math.round(flatClickPower * 10) / 10} к тапу`
+            : 'первый рубеж даёт +50 CPU на Ур. 5'}
+          {(() => {
+            const nextMilestone = nextFlatLevelMilestone(player.stats.flatBonuses);
+            if (nextMilestone === null) return ' · все рубежи пройдены';
+            return ` · следующий: Ур. ${nextMilestone}`;
+          })()}
+        </p>
 
         {/* ⚙️ Чипы (v3.5): раньше их вообще не было видно в профиле — только
             мелкая цифра в верхней панели. Здесь и баланс, и остаток дневного

@@ -21,6 +21,7 @@ import type {
   AlignmentBranch,
   BaseUpgradeConfig,
   DerivedStats,
+  FlatBonusTotals,
   PetConfig,
   PetState,
 } from './types';
@@ -559,6 +560,16 @@ export function computeDerivedStats(params: {
    * Считать его должен вызывающий: время жизни эффекта живёт в сейве игрока.
    */
   regenBoostPct?: number;
+  /**
+   * v3.0 (пакет F): сумма выданных flat-бонусов (тиры + рубежи уровней).
+   * Только АБСОЛЮТНЫЕ прибавки: Data/час прибавляется к готовому доходу, запас
+   * CPU — к готовому максимуму, тап — к готовой силе. Ни один множитель здесь
+   * не участвует, поэтому рост карточек или престиж бонус не разгоняют.
+   *
+   * ВАЖНО: `maxEnergy` — это ЗАПАС, а не скорость регена. В `totalRegenBonusPct`
+   * и в `energyRegenPerSec` flat-бонусы не попадают вообще.
+   */
+  flatBonuses?: FlatBonusTotals;
 }): DerivedStats {
   const {
     cards,
@@ -576,6 +587,14 @@ export function computeDerivedStats(params: {
     cardTier = 1,
   } = params;
   const nowMs = params.nowMs ?? Date.now();
+
+  // v3.0: flat-слой читаем один раз и дальше только прибавляем. Ноль — валидное
+  // состояние (новый игрок и старый сейв без журнала).
+  const flat: FlatBonusTotals = {
+    dataPerHour: Math.max(0, Math.round(Number(params.flatBonuses?.dataPerHour) || 0)),
+    maxEnergy: Math.max(0, Math.round(Number(params.flatBonuses?.maxEnergy) || 0)),
+    clickPower: Math.max(0, Math.round((Number(params.flatBonuses?.clickPower) || 0) * 10) / 10),
+  };
 
   const safeTier = Math.max(1, Math.min(4, Math.floor(Number(cardTier) || 1)));
   const maxCardLevel = getMaxCardLevel(safeTier);
@@ -663,10 +682,18 @@ export function computeDerivedStats(params: {
       petBuffs.clickBonusPct) *
     prestigeMultiplier;
 
-  const clickPower = Math.max(1, Math.round(clickMultiplier * 10) / 10);
+  // v3.0: flat-тап — абсолют после множителей. 0.2 рубежа остаётся 0.2 и на
+  // 10-м, и на 60-м уровне: это свойство flat-прогрессии, а не недоработка.
+  const clickPowerBase = Math.max(1, Math.round(clickMultiplier * 10) / 10);
+  const clickPower = Math.max(1, Math.round((clickMultiplier + flat.clickPower) * 10) / 10);
 
   const totalAutoClickPerSec = Math.min(5, autoClickPerSec + baseTotals.autoClickPerSec);
-  const botmasterHourlyContribution = totalAutoClickPerSec * clickPower * 3600;
+  // Вклад автокликера считается от тапа БЕЗ flat-надбавки: иначе +0.2 рубежа
+  // превращались бы в +N Data/час через ботов, то есть flat-тап стал бы
+  // множителем дохода — ровно то, что пакет F запрещает.
+  const botmasterHourlyContribution = totalAutoClickPerSec * clickPowerBase * 3600;
+  // v3.0: flat-доход прибавляется ПОСЛЕ всех множителей — иначе престиж ×2
+  // превращал бы «+2 500» в «+5 000», то есть в скрытый процент.
   const dataPerHour = Math.round(
     baseDataPerHour *
       (1 +
@@ -675,10 +702,13 @@ export function computeDerivedStats(params: {
         baseTotals.passiveBonusPct +
         petBuffs.passiveBonusPct) *
       prestigeMultiplier +
-      botmasterHourlyContribution
+      botmasterHourlyContribution +
+      flat.dataPerHour
   );
 
-  const maxEnergy = Math.min(MAX_ENERGY_CAP, BASE_MAX_ENERGY + extraMaxEnergy);
+  // v3.0: flat-бонусы добавляют ЗАПАС (потолок 5000 остаётся общим), но ни
+  // строчкой ниже не влияют на regenSeconds и totalRegenBonusPct.
+  const maxEnergy = Math.min(MAX_ENERGY_CAP, BASE_MAX_ENERGY + extraMaxEnergy + flat.maxEnergy);
   // v6.6: скорость регена растёт с уровнем (см. cpuRegenSecondsForLevel).
   const regenSeconds = cpuRegenSecondsForLevel(level);
   const regenBoostPct = Math.max(0, Number(params.regenBoostPct) || 0);
@@ -738,6 +768,9 @@ export function computeDerivedStats(params: {
     deskStage: computeDeskStage(level),
     prestigeMultiplier,
     cardTier: safeTier,
+    flatDataPerHour: flat.dataPerHour,
+    flatMaxEnergy: flat.maxEnergy,
+    flatClickPower: flat.clickPower,
     maxCardLevel,
   };
 }
