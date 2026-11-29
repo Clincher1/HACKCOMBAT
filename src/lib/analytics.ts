@@ -73,6 +73,12 @@ const EVENT_NAME_LIMIT = 64;
 
 let eventsSent = 0;
 let errorsSent = 0;
+/**
+ * Когда ушло последнее событие (v2.1). Нужен телеметрии недельной доски: в БД
+ * антифлуд общий на 5 c, а новой миграции не будет — клиент разводит свои
+ * события по времени сам (см. src/lib/weeklyTelemetry.ts).
+ */
+let lastEventAt = 0;
 let errorTrackingReady = false;
 const sentFunnelEvents = new Set<FunnelEvent>();
 const recentErrorKeys = new Map<string, number>();
@@ -190,7 +196,16 @@ export function track(event: TrackEventName, meta?: TrackMeta): void {
   if (name.length === 0) return;
 
   eventsSent += 1;
+  lastEventAt = Date.now();
   postEvent(name, sanitizeMeta(meta));
+}
+
+/**
+ * Сколько миллисекунд прошло с последнего отправленного события.
+ * `Infinity` — в этой сессии ещё ничего не уходило.
+ */
+export function msSinceLastTrackedEvent(): number {
+  return lastEventAt === 0 ? Number.POSITIVE_INFINITY : Date.now() - lastEventAt;
 }
 
 /** Шаг воронки пишется один раз за сессию — повторные вызовы бесплатны и безопасны. */

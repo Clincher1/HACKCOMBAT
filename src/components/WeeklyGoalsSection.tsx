@@ -12,6 +12,7 @@ import {
 import type { WeeklyGoalKey, WeeklyGoalState } from '../../shared/types';
 import { useGame } from '../context/GameContext';
 import { formatCountdown } from '../lib/format';
+import { markWeeklyBoardView } from '../lib/weeklyTelemetry';
 
 /**
  * «Недельные» (v2.0, пакет E) на экране «Задания», ниже «Магазина дня».
@@ -212,6 +213,26 @@ export const WeeklyGoalsSection: React.FC = () => {
   const claimed = goals.filter((goal) => goal.claimed).length;
   const done = player?.stats.weeklyGoalsDone ?? 0;
   const total = weeklyGoalsTotalReward();
+  const weekKey = state?.weekKey;
+
+  /**
+   * v2.1: «открыл недельную доску». Секция живёт прямо на экране «Задания», так
+   * что монтирование = открытие. Пишем только когда доска реально пришла с
+   * сервера (иначе покрытие врало бы), один раз за неделю — дедупликация внутри
+   * markWeeklyBoardView (ref + sessionStorage).
+   */
+  const viewReportedRef = React.useRef(false);
+  React.useEffect(() => {
+    if (viewReportedRef.current) return;
+    if (!player || goals.length === 0) return;
+    viewReportedRef.current = true;
+    markWeeklyBoardView({
+      week: weekKey,
+      level: player.derived.level,
+      goals,
+      done: player.stats.weeklyGoalsDone ?? 0,
+    });
+  }, [player, goals, weekKey]);
 
   return (
     <section aria-label="Недельные задания" data-qa="weekly-goals" className="space-y-2">

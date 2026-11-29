@@ -132,6 +132,7 @@ import {
   type DailyGoalKind,
 } from '../../shared/dailyGoals.config';
 import {
+  WEEKLY_CLAIM_ERROR_TEXTS,
   WEEKLY_GOALS_PER_WEEK,
   WEEKLY_GOALS_VERSION,
   WEEKLY_TROPHY_GOALS,
@@ -5297,17 +5298,22 @@ export async function handleDailyGoalAction(
   });
 }
 
-/** Ошибки RPC claim_weekly_goal → человеческий текст для клиента. */
+/**
+ * Ошибки RPC claim_weekly_goal → человеческий текст для клиента.
+ *
+ * v2.1: сами тексты живут в shared (WEEKLY_CLAIM_ERROR_TEXTS) — по ним клиент
+ * восстанавливает КОД отказа (NOT_READY / ALREADY_CLAIMED / WEEK_CHANGED …) для
+ * телеметрии. Менять текст можно только там, иначе разбор отказов развалится.
+ */
 function describeWeeklyGoalClaimError(message: string): string {
-  if (message.includes('WEEKLY_GOAL_ALREADY_CLAIMED')) return 'Награда за эту цель уже получена';
-  if (message.includes('WEEKLY_GOAL_NOT_READY')) return 'Цель ещё не выполнена';
-  if (message.includes('WEEKLY_GOAL_WEEK_CHANGED')) return 'Неделя сменилась — доска обновилась, обнови экран';
-  if (message.includes('WEEKLY_GOAL_NO_BOARD')) return 'Недельная доска ещё не создана — обнови экран';
-  if (message.includes('WEEKLY_GOAL_INDEX')) return 'Такой цели нет на этой неделе';
-  if (message.includes('WEEKLY_GOAL_REWARD')) return 'Недельные задания: некорректная награда';
-  if (message.includes('GRANT_ITEM_INVALID_SOURCE')) {
-    return 'Предмет не выдан: источник не разрешён (нужна миграция 024)';
-  }
+  const texts = WEEKLY_CLAIM_ERROR_TEXTS;
+  if (message.includes('WEEKLY_GOAL_ALREADY_CLAIMED')) return texts.ALREADY_CLAIMED;
+  if (message.includes('WEEKLY_GOAL_NOT_READY')) return texts.NOT_READY;
+  if (message.includes('WEEKLY_GOAL_WEEK_CHANGED')) return texts.WEEK_CHANGED;
+  if (message.includes('WEEKLY_GOAL_NO_BOARD')) return texts.NO_BOARD;
+  if (message.includes('WEEKLY_GOAL_INDEX')) return texts.BAD_INDEX;
+  if (message.includes('WEEKLY_GOAL_REWARD')) return texts.BAD_REWARD;
+  if (message.includes('GRANT_ITEM_INVALID_SOURCE')) return texts.ITEM_SOURCE;
   return `Недельные задания: ${message}`;
 }
 
@@ -5338,12 +5344,12 @@ export async function handleWeeklyGoalAction(
     const weekKey = getGameWeekKey();
     const state = ensureWeeklyGoals(record, weekKey);
     if (!Number.isInteger(goalIndex) || goalIndex < 0 || goalIndex >= state.goals.length) {
-      throw new Error('Такой цели нет на этой неделе');
+      throw new Error(WEEKLY_CLAIM_ERROR_TEXTS.BAD_INDEX);
     }
     const goal = state.goals[goalIndex];
-    if (goal.claimed) throw new Error('Награда за эту цель уже получена');
+    if (goal.claimed) throw new Error(WEEKLY_CLAIM_ERROR_TEXTS.ALREADY_CLAIMED);
     if (goal.progress < goal.target) {
-      throw new Error(`Цель ещё не выполнена: ${goal.progress}/${goal.target}`);
+      throw new Error(`${WEEKLY_CLAIM_ERROR_TEXTS.NOT_READY}: ${goal.progress}/${goal.target}`);
     }
 
     const reward = getWeeklyGoalReward(goal.key);

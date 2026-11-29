@@ -78,6 +78,67 @@ export const WEEKLY_GOAL_REWARDS: Record<WeeklyGoalKey, WeeklyGoalReward> = {
 /** Порядок доски фиксирован: он же порядок карточек в UI и индекс в API. */
 export const WEEKLY_GOAL_POOL: readonly WeeklyGoalKey[] = ['hacks', 'contracts', 'active_days'];
 
+// ============================================================================
+// ТЕЛЕМЕТРИЯ ВОРОНКИ (v2.1) — только читаемые метки, экономику не трогаем
+// ----------------------------------------------------------------------------
+// Код цели W1/W2/W3 нужен, чтобы в client_events «открыл доску → забрал W2 →
+// получил отказ NOT_READY по W3» читалось одной линией, без расшифровки текстов.
+// Код привязан к КЛЮЧУ цели, а не к позиции на экране: перестановка карточек
+// когда-нибудь не сломает историю.
+// ============================================================================
+
+export type WeeklyGoalCode = 'W1' | 'W2' | 'W3';
+
+export const WEEKLY_GOAL_CODES: Record<WeeklyGoalKey, WeeklyGoalCode> = {
+  hacks: 'W1',
+  contracts: 'W2',
+  active_days: 'W3',
+};
+
+/** Код цели по ключу; неизвестный ключ — 'W?' (не падаем и не врём кодом). */
+export function weeklyGoalCode(key: unknown): WeeklyGoalCode | 'W?' {
+  if (typeof key !== 'string') return 'W?';
+  return key in WEEKLY_GOAL_CODES ? WEEKLY_GOAL_CODES[key as WeeklyGoalKey] : 'W?';
+}
+
+/** Код цели по индексу на доске (0–2) — именно индекс присылает клиент в API. */
+export function weeklyGoalCodeByIndex(index: unknown): WeeklyGoalCode | 'W?' {
+  // Number(null) === 0 и Number('') === 0 — «пустой» индекс не должен выглядеть
+  // как первая цель доски: в телеметрии это была бы тихая ложь.
+  if (index === null || index === undefined || index === '' || typeof index === 'boolean') return 'W?';
+  const position = Number(index);
+  if (!Number.isInteger(position) || position < 0 || position >= WEEKLY_GOAL_POOL.length) return 'W?';
+  return weeklyGoalCode(WEEKLY_GOAL_POOL[position]);
+}
+
+/**
+ * Тексты отказов `claim_weekly_goal` — единственный источник правды.
+ *
+ * Сервер отдаёт клиенту именно эти строки (describeWeeklyGoalClaimError), а
+ * телеметрия по ним восстанавливает КОД отказа. Держим таблицу в shared, чтобы
+ * текст и код не разъехались: QA проверяет, что каждый текст мапится обратно.
+ */
+export const WEEKLY_CLAIM_ERROR_TEXTS = {
+  ALREADY_CLAIMED: 'Награда за эту цель уже получена',
+  NOT_READY: 'Цель ещё не выполнена',
+  WEEK_CHANGED: 'Неделя сменилась — доска обновилась, обнови экран',
+  NO_BOARD: 'Недельная доска ещё не создана — обнови экран',
+  BAD_INDEX: 'Такой цели нет на этой неделе',
+  BAD_REWARD: 'Недельные задания: некорректная награда',
+  ITEM_SOURCE: 'Предмет не выдан: источник не разрешён (нужна миграция 024)',
+} as const;
+
+export type WeeklyClaimErrorCode = keyof typeof WEEKLY_CLAIM_ERROR_TEXTS | 'UNKNOWN';
+
+/** Код отказа по тексту, который увидел клиент. Неизвестный текст — 'UNKNOWN'. */
+export function weeklyClaimErrorCode(message: unknown): WeeklyClaimErrorCode {
+  if (typeof message !== 'string' || message.length === 0) return 'UNKNOWN';
+  for (const [code, text] of Object.entries(WEEKLY_CLAIM_ERROR_TEXTS)) {
+    if (message.includes(text)) return code as WeeklyClaimErrorCode;
+  }
+  return 'UNKNOWN';
+}
+
 export const WEEKLY_GOALS: Record<WeeklyGoalKey, WeeklyGoalDefinition> = {
   hacks: {
     key: 'hacks',
