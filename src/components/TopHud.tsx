@@ -89,7 +89,11 @@ export const TopHud: React.FC = () => {
   if (!player) return null;
 
   const { derived } = player;
-  const energyPct = Math.min(100, Math.max(0, (player.energy / derived.maxEnergy) * 100));
+  // v2.2: включённые модули держат часть потолка CPU. Реген идёт только до
+  // свободного остатка, поэтому и шкала, и подпись считаются от него.
+  // Энергия, накопленная сверх остатка, не сгорает — показываем как есть.
+  const cpuCeiling = Math.max(derived.cpuFree ?? derived.maxEnergy, Math.floor(player.energy));
+  const energyPct = Math.min(100, Math.max(0, (player.energy / cpuCeiling) * 100));
   const xpPct =
     derived.xpToNext > 0
       ? Math.min(100, Math.max(0, (derived.xpIntoLevel / derived.xpToNext) * 100))
@@ -324,9 +328,13 @@ export const TopHud: React.FC = () => {
             </div>
             <span
               className="shrink-0 font-num text-[11px] leading-none text-[var(--ui-text-faint)]"
-              title={`Тап: +${formatCompact(derived.clickPower)} Data · +1 за ${ENERGY_REGEN_SECONDS} с`}
+              title={
+                derived.cpuReserved !== undefined
+                  ? `Модули держат ${derived.cpuReserved} CPU · свободно ${derived.cpuFree} · тап: +${formatCompact(derived.clickPower)} Data`
+                  : `Тап: +${formatCompact(derived.clickPower)} Data · +1 за ${ENERGY_REGEN_SECONDS} с`
+              }
             >
-              {Math.floor(player.energy)}/{derived.maxEnergy}
+              {Math.floor(player.energy)}/{cpuCeiling}
             </span>
           </div>
 

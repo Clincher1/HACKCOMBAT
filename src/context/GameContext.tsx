@@ -102,6 +102,11 @@ export interface GameContextValue {
   closeTutorial: () => void;
   tapHack: () => boolean;
   buyCard: (cardKey: string) => Promise<void>;
+  /**
+   * v2.2: переключатель модуля (CPU-риг). Ошибка сервера («не хватает CPU»)
+   * приходит обычным алертом через runAction — отдельный канал не нужен.
+   */
+  setModuleEnabled: (cardKey: string, enabled: boolean) => Promise<void>;
   startMission: (missionKey: string) => Promise<void>;
   claimMission: (missionId: string) => Promise<void>;
   skipMission: (missionId: string) => Promise<void>;
@@ -1006,6 +1011,12 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [applyOptimisticCard, player?.derived.totalCardLevels, runAction]
   );
 
+  const setModuleEnabled = useCallback(
+    (cardKey: string, enabled: boolean) =>
+      runAction(`module:${cardKey}`, (clicks) => gameApi.setModuleEnabled(cardKey, enabled, clicks)),
+    [runAction]
+  );
+
   const startMission = useCallback(
     (missionKey: string) => {
       // Первый запуск миссии = ни одной активной и ни одной завершённой ранее.
@@ -1690,6 +1701,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       closeTutorial,
       tapHack,
       buyCard,
+      setModuleEnabled,
       startMission,
       claimMission,
       skipMission,
@@ -1769,6 +1781,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       closeTutorial,
       tapHack,
       buyCard,
+      setModuleEnabled,
       startMission,
       claimMission,
       skipMission,

@@ -68,6 +68,9 @@ export const gameApi = {
   clickBatch: (clicks: number) => apiRequest<ApiSyncResponse>('/api/click', 'POST', { clicks }),
   buyCard: (cardKey: string, clicks = 0) =>
     apiRequest<ApiSyncResponse>('/api/buy-card', 'POST', { cardKey, clicks }),
+  /** v2.2: включить/выключить модуль (CPU-риг за флагом CPU_UPKEEP_V1). */
+  setModuleEnabled: (cardKey: string, enabled: boolean, clicks = 0) =>
+    apiRequest<ApiSyncResponse>('/api/modules', 'POST', { cardKey, enabled, clicks }),
   missionAction: (
     action: 'start' | 'claim' | 'skip' | 'refresh',
     payload?: { missionKey?: string; missionId?: string },

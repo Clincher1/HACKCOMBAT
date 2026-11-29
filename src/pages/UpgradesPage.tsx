@@ -14,6 +14,7 @@ import {
 } from '../../shared/cards.config';
 import { BASE_UPGRADES_CONFIG } from '../../shared/base.config';
 import { computeDerivedStats } from '../../shared/mechanics';
+import { cardCpuUpkeep, isModuleTogglable, resolveCpuModules } from '../../shared/modules.config';
 import { describeTierFlatBonus } from '../../shared/flatBonuses.config';
 import type { CardCategory } from '../../shared/types';
 import { BaseUpgradeList } from '../components/BaseUpgradeList';
@@ -25,7 +26,7 @@ import { triggerHapticSelection } from '../lib/telegram';
 type WorkshopTab = 'cards' | 'base';
 
 export const UpgradesPage: React.FC = () => {
-  const { player, buyCard, unlockTier, busyKey, openTutorial } = useGame();
+  const { player, buyCard, unlockTier, busyKey, openTutorial, setModuleEnabled } = useGame();
   const [tab, setTab] = useState<WorkshopTab>('cards');
   const [selectedCategory, setSelectedCategory] = useState<CardCategory>('hardware');
 
@@ -41,6 +42,15 @@ export const UpgradesPage: React.FC = () => {
   const nextTierCfg = player.cardTier < CARD_TIERS.length ? CARD_TIERS[player.cardTier] : null;
   const filteredCards = CARDS_CONFIG.filter((c) => c.category === selectedCategory);
   const totalLevels = player.derived.totalCardLevels;
+
+  /**
+   * v2.2: CPU-риг. Наличие `cpuReserved` в derived — сигнал, что флаг
+   * CPU_UPKEEP_V1 включён на сервере (считает он, клиент только рисует).
+   */
+  const cpuRig = player.derived.cpuReserved !== undefined;
+  const cpuPlan = cpuRig
+    ? resolveCpuModules(player.cards, player.stats.cpuOff ?? [], player.derived.maxEnergy)
+    : null;
 
   const baseAffordable = BASE_UPGRADES_CONFIG.filter((cfg) => {
     const lvl = player.baseUpgrades[cfg.key] ?? 0;
@@ -209,6 +219,33 @@ export const UpgradesPage: React.FC = () => {
             )}
           </div>
 
+          {cpuRig && cpuPlan && (
+            <div
+              data-qa="cpu-rig"
+              className="rounded-2xl bg-[var(--ui-panel)] border border-[var(--ui-primary)]/25 px-3.5 py-2 space-y-1"
+            >
+              <div className="flex items-center justify-between gap-2 text-[11px] font-bold">
+                <span className="flex items-center gap-1 text-[var(--ui-primary)]">
+                  <Zap className="w-3 h-3" /> CPU модулей
+                </span>
+                <span className="font-num text-white tabular-nums">
+                  {cpuPlan.reserved}/{player.derived.maxEnergy}
+                </span>
+              </div>
+              <div className="h-1.5 overflow-hidden rounded-full border border-[var(--ui-border-muted)] bg-[var(--ui-track)]">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-[var(--ui-primary)] to-[var(--ui-success)]"
+                  style={{ width: `${Math.min(100, (cpuPlan.reserved / Math.max(1, player.derived.maxEnergy)) * 100)}%` }}
+                />
+              </div>
+              <p className="text-[11px] text-slate-400 leading-snug">
+                Свободно <strong className="text-[var(--ui-success)]">{cpuPlan.free}</strong> CPU ·
+                следующий модуль от <strong className="text-[var(--ui-primary)]">{cpuPlan.nextUpkeep}</strong> ·
+                выключено {cpuPlan.off.size}. Выключенный модуль не даёт дохода, но остаётся купленным.
+              </p>
+            </div>
+          )}
+
           {/* Категории */}
           <div className="grid grid-cols-4 gap-1.5">
             {CARD_CATEGORIES.map((cat) => {
@@ -288,6 +325,9 @@ export const UpgradesPage: React.FC = () => {
                     pets: player.pets,
                     baseUpgrades: player.baseUpgrades,
                     cardTier: player.cardTier,
+                    // v2.2: превью обязано видеть тот же выключенный набор,
+                    // иначе «+X Data/ч» обещало бы доход выключенного модуля.
+                    cpuOff: cpuRig ? player.stats.cpuOff ?? [] : undefined,
                     // v3.0: превью обязано считать с тем же flat-слоем, иначе
                     // дельта к Data/ч и тапу была бы отрицательной «на ровном месте».
                     flatBonuses: {
@@ -388,6 +428,23 @@ export const UpgradesPage: React.FC = () => {
                         >
                           <Flame className="w-2.5 h-2.5" /> +{heatGain} Heat
                         </span>
+                      )}
+                      {cpuRig && level > 0 && isModuleTogglable(card) && (
+                        <button
+                          type="button"
+                          data-qa={`module-toggle:${card.key}`}
+                          disabled={busyKey === `module:${card.key}`}
+                          onClick={() => void setModuleEnabled(card.key, !cpuPlan?.enabled.has(card.key))}
+                          className={`text-[11px] font-bold px-1.5 py-0.5 rounded border transition cursor-pointer ${
+                            cpuPlan?.enabled.has(card.key)
+                              ? 'bg-[var(--ui-success)]/12 text-[var(--ui-success)] border-[var(--ui-success)]/35'
+                              : 'bg-[var(--ui-panel-deep)] text-slate-400 border-slate-700 hover:text-slate-200'
+                          }`}
+                          title="Выключенный модуль не даёт дохода и не держит CPU"
+                        >
+                          <Zap className="mr-0.5 inline w-2.5 h-2.5 align-[-1px]" />
+                          {cardCpuUpkeep(card)} · {cpuPlan?.enabled.has(card.key) ? 'ВКЛ' : 'ВЫКЛ'}
+                        </button>
                       )}
                       {indexMultiplier > 1.05 && (
                         <span className="text-[11px] font-bold px-1.5 py-0.5 rounded bg-[var(--ui-secondary)]/12 text-[var(--ui-secondary)]">

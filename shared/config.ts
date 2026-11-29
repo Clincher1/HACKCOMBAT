@@ -37,6 +37,13 @@ export interface FeatureFlags {
    * стола. Выключено = ровно сегодняшнее поведение: кнопка HACK и тап-доход.
    */
   gameplayV3: boolean;
+  /**
+   * v2.2: CPU-риг — включённый модуль резервирует часть потолка CPU, у игрока
+   * появляется переключатель и дилемма «хочу два — могу один». Выключено =
+   * ровно прежнее поведение: все купленные модули работают и `stats.cpuOff`
+   * не читается вообще.
+   */
+  cpuUpkeepV1: boolean;
 }
 
 /** Значения по умолчанию. */
@@ -46,6 +53,9 @@ export const FEATURE_FLAGS: FeatureFlags = {
   retentionV1: true,
   referralV1: true,
   gameplayV3: true,
+  // Выключено по умолчанию: механика выкатывается за флагом и включается
+  // переменной окружения CPU_UPKEEP_V1=1, без правки кода.
+  cpuUpkeepV1: false,
 };
 
 /** «1/true/on/yes» → true, «0/false/off/no» → false, всё остальное → undefined. */
@@ -76,6 +86,7 @@ export function configureFeatureFlags(next: Partial<FeatureFlags>): void {
   if (typeof next.retentionV1 === 'boolean') FEATURE_FLAGS.retentionV1 = next.retentionV1;
   if (typeof next.referralV1 === 'boolean') FEATURE_FLAGS.referralV1 = next.referralV1;
   if (typeof next.gameplayV3 === 'boolean') FEATURE_FLAGS.gameplayV3 = next.gameplayV3;
+  if (typeof next.cpuUpkeepV1 === 'boolean') FEATURE_FLAGS.cpuUpkeepV1 = next.cpuUpkeepV1;
 }
 
 /** Включён ли гейт первого сеанса прямо сейчас. */
@@ -149,4 +160,22 @@ export function isReferralV1Enabled(): boolean {
  */
 export function isGameplayV3Enabled(): boolean {
   return readEnvFlag('GAMEPLAY_V3') ?? readWindowFlag('gameplayV3') ?? FEATURE_FLAGS.gameplayV3;
+}
+
+/**
+ * Включён ли CPU-риг модулей (v2.2).
+ *
+ * Цепочка приоритетов та же, что у остальных флагов:
+ *   1. серверная переменная CPU_UPKEEP_V1=1 (Vercel → Env);
+ *   2. window.__HK_FLAGS__.cpuUpkeepV1;
+ *   3. VITE_CPU_UPKEEP_V1 (читается в src/main.tsx);
+ *   4. значение по умолчанию (false).
+ *
+ * Источник правды для клиента — не эта функция, а поля `cpuReserved`/`cpuFree`
+ * в derived-статах: считает их сервер, поэтому экран и оффлайн-доход не могут
+ * разойтись. Выключенный флаг обязан быть инертным: `stats.cpuOff` не читается,
+ * доход и потолок CPU считаются как раньше.
+ */
+export function isCpuUpkeepV1Enabled(): boolean {
+  return readEnvFlag('CPU_UPKEEP_V1') ?? readWindowFlag('cpuUpkeepV1') ?? FEATURE_FLAGS.cpuUpkeepV1;
 }

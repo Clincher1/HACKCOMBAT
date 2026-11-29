@@ -1,5 +1,6 @@
 import { getMaxCardLevel } from './cards.config';
 import { CARDS_CONFIG, getCardLevelIncomeMultiplier, MAX_CARD_LEVEL } from './cards.config';
+import { resolveCpuModules } from './modules.config';
 import { getLevelProgress } from './hack.config';
 import {
   deskStageNextLevel,
@@ -570,6 +571,14 @@ export function computeDerivedStats(params: {
    * и в `energyRegenPerSec` flat-бонусы не попадают вообще.
    */
   flatBonuses?: FlatBonusTotals;
+  /**
+   * v2.2 (флаг CPU_UPKEEP_V1): выключенные игроком модули.
+   *
+   * `undefined` = механика выключена (флаг не поднят) — доход и потолок
+   * считаются как раньше, полей `cpuReserved`/`cpuFree` в ответе нет вообще.
+   * Пустой массив = механика включена, все модули работают.
+   */
+  cpuOff?: string[];
 }): DerivedStats {
   const {
     cards,
@@ -599,9 +608,16 @@ export function computeDerivedStats(params: {
   const safeTier = Math.max(1, Math.min(4, Math.floor(Number(cardTier) || 1)));
   const maxCardLevel = getMaxCardLevel(safeTier);
 
+  /**
+   * Проход 1: собираем купленные модули. Резерв CPU считаем ДО дохода, потому
+   * что выключенный модуль не даёт ни Data/ч, ни тапа, ни запаса CPU.
+   *
+   * Потолок CPU берётся из модулей Комфорта независимо от переключателя: они
+   * всегда включены (см. shared/modules.config.ts), поэтому циклической
+   * зависимости «потолок зависит от резерва, который зависит от потолка» нет.
+   */
+  const ownedModules: { key: string; card: (typeof CARDS_CONFIG)[number]; level: number; incomeMult: number }[] = [];
   let totalCardLevels = 0;
-  let baseDataPerHour = 0;
-  let cardClickBonus = 0;
   let extraMaxEnergy = 0;
 
   for (const card of CARDS_CONFIG) {
@@ -612,12 +628,33 @@ export function computeDerivedStats(params: {
       : 0;
     if (lvl <= 0) continue;
     totalCardLevels += lvl;
+    extraMaxEnergy += (card.energyMaxPerLevel ?? 0) * lvl;
     // Доход модуля растёт геометрически: каждый следующий уровень весит +16%.
     // Так прокачка до 30–60 уровня остаётся осмысленной, хотя цена растёт ещё быстрее.
-    const incomeMult = getCardLevelIncomeMultiplier(lvl);
-    baseDataPerHour += card.dataPerHourPerLevel * incomeMult;
-    cardClickBonus += (card.clickBonusPerLevel ?? 0) * incomeMult;
-    extraMaxEnergy += (card.energyMaxPerLevel ?? 0) * lvl;
+    ownedModules.push({ key: card.key, card, level: lvl, incomeMult: getCardLevelIncomeMultiplier(lvl) });
+  }
+
+
+  /**
+   * Потолок CPU считаем сразу после прохода 1: он не зависит от резерва
+   * (Комфорт всегда включён), зато резерв зависит от него.
+   */
+  const maxEnergy = Math.min(MAX_ENERGY_CAP, BASE_MAX_ENERGY + extraMaxEnergy + flat.maxEnergy);
+
+  /**
+   * CPU-риг (v2.2): `null` = флаг выключен, поведение прежнее. Иначе резерв
+   * считается от готового потолка, и выключенные модули перестают давать доход.
+   */
+  const cpuPlan = params.cpuOff === undefined ? null : resolveCpuModules(cards, params.cpuOff, maxEnergy);
+  const disabledModules = cpuPlan?.off ?? null;
+
+  // Проход 2: доход и тап дают только ВКЛЮЧЁННЫЕ модули.
+  let baseDataPerHour = 0;
+  let cardClickBonus = 0;
+  for (const row of ownedModules) {
+    if (disabledModules?.has(row.key)) continue;
+    baseDataPerHour += row.card.dataPerHourPerLevel * row.incomeMult;
+    cardClickBonus += (row.card.clickBonusPerLevel ?? 0) * row.incomeMult;
   }
 
   // УРОВЕНЬ = ОПЫТ. ТЗ v3: карточки дают доход, но не уровень — карьеру делают взломы.
@@ -708,7 +745,7 @@ export function computeDerivedStats(params: {
 
   // v3.0: flat-бонусы добавляют ЗАПАС (потолок 5000 остаётся общим), но ни
   // строчкой ниже не влияют на regenSeconds и totalRegenBonusPct.
-  const maxEnergy = Math.min(MAX_ENERGY_CAP, BASE_MAX_ENERGY + extraMaxEnergy + flat.maxEnergy);
+
   // v6.6: скорость регена растёт с уровнем (см. cpuRegenSecondsForLevel).
   const regenSeconds = cpuRegenSecondsForLevel(level);
   const regenBoostPct = Math.max(0, Number(params.regenBoostPct) || 0);
@@ -771,6 +808,10 @@ export function computeDerivedStats(params: {
     flatDataPerHour: flat.dataPerHour,
     flatMaxEnergy: flat.maxEnergy,
     flatClickPower: flat.clickPower,
+    // Только при включённом флаге: наличие этих полей — сигнал для клиента.
+    ...(cpuPlan
+      ? { cpuReserved: cpuPlan.reserved, cpuFree: cpuPlan.free, cpuNextModule: cpuPlan.nextUpkeep }
+      : {}),
     maxCardLevel,
   };
 }
