@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import type { Plugin } from 'vite';
@@ -47,6 +48,14 @@ export default defineConfig(({ command, mode }) => {
   // больше нет, поэтому и мёртвых чанков в сборке не появляется.
   return {
     plugins: [react(), tailwindcss(), vercelApiDevPlugin()],
+    // Вес: иконки больше не тянут lucide в рантайме — тот же набор имён отдаёт
+    // локальный спрайт (src/lib/icons/). 95 иконок вместо фабрик
+    // createLucideIcon + машинерии Icon: меньше кода в стартовом чанке.
+    resolve: {
+      alias: {
+        'lucide-react': fileURLToPath(new URL('./src/lib/icons/index.tsx', import.meta.url)),
+      },
+    },
     server: {
       host: '0.0.0.0',
       port: 5173,

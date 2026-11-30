@@ -154,8 +154,14 @@ check(
 
 const iconHub = read('src/components/ui-icons.tsx');
 check(
-  'иконки идут из одного набора (lucide) через один хаб',
+  'иконки идут из одного набора через один хаб (lucide-react → локальный спрайт по alias)',
   iconHub.includes("from 'lucide-react'") && iconHub.includes('export const LocationIcon') && iconHub.includes('export const StageIcon')
+);
+check(
+  'lucide-react в сборке подменён локальным набором (alias + tsconfig paths)',
+  read('vite.config.mts').includes("'lucide-react': fileURLToPath(new URL('./src/lib/icons/index.tsx'") &&
+    read('tsconfig.json').includes('"lucide-react"') &&
+    read('src/lib/icons/index.tsx').includes("export { Flame } from './flame'")
 );
 check(
   'хаб не плодит компонент-обёртку на каждую иконку',
