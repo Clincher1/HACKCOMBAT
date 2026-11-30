@@ -5,7 +5,6 @@ import { AlertStack } from './components/AlertStack';
 import { BottomNav } from './components/BottomNav';
 import { LocationBackdrop } from './components/LocationBackdrop';
 import { LockedTab } from './components/LockedTab';
-import { Onboarding } from './components/Onboarding';
 import { TopHud } from './components/TopHud';
 import { GameProvider, useGame } from './context/GameContext';
 import { WORLD_Z_INDEX } from '../shared/world.config';
@@ -43,6 +42,17 @@ const TasksPage = React.lazy(async () => {
 const StoryPage = React.lazy(async () => {
   const module = await import('./pages/StoryPage');
   return { default: module.StoryPage };
+});
+// v7.0 (вес): онбординг — оверлей, который видит только новый игрок, а в
+// стартовом чанке он стоил ~2 kB gzip (тексты шагов, подсказки по карточкам и
+// контрактам). Выносим в отдельный чанк, но просим его сразу на старте модуля:
+// запрос уходит одновременно с первым кадром, а не после него, поэтому для
+// новичка разница — доли кадра, а возвращающийся игрок (оверлей ему не нужен)
+// не платит за код вовсе.
+const onboardingChunk = import('./components/Onboarding');
+const Onboarding = React.lazy(async () => {
+  const module = await onboardingChunk;
+  return { default: module.Onboarding };
 });
 const ModalsAndOverlays = React.lazy(async () => {
   const module = await import('./components/Modals');
@@ -128,7 +138,9 @@ const AppShell: React.FC = () => {
       <AlertStack />
       {/* v5.4: гейт первого сеанса. Онбординг рисуется над контентом, но под
           навигацией — залоченные вкладки остаются видны. */}
-      <Onboarding />
+      <Suspense fallback={null}>
+        <Onboarding />
+      </Suspense>
       {/* v5.6-fix: <main> намеренно БЕЗ position/z-index. Стек-контекст здесь
           «запер» бы модалы внутри страниц (LocationPicker z-70, профиль z-50)
           под навигацией (z-30). Контент и так выше фона локации, потому что
