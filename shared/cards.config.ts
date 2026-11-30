@@ -1,4 +1,6 @@
-import { anchorPrice, hoursForCardLevel } from './pricing.config';
+import { isEconomyV2Enabled } from './config';
+import { economyV2PriceHours, economyV2PriceWeight, economyV2UsesHourPrice } from './economy.v2.config';
+import { anchorPrice, expectedHourlyIncome, hoursForCardLevel } from './pricing.config';
 import type { CardCategory, CardConfig, CardTierConfig } from './types';
 
 export const CARD_CATEGORIES: {
@@ -685,6 +687,20 @@ export function getCardPrice(
   const rawIndex = Math.pow(1 + safeTotal / CARD_GLOBAL_INDEX_DIVISOR, CARD_GLOBAL_INDEX_POWER);
   const globalIndex = 1 + (rawIndex - 1) * weight;
   const safeDiscount = Math.max(0, Math.min(0.25, Number(discountPct) || 0));
+  // ECONOMY_V2 (правка А): с 6-го уровня шаг стоит 1–2 часа ФАКТИЧЕСКОГО дохода
+  // игрока на его уровне — а не номинал каталога, который обгонял доход в сотни
+  // раз. Уровни 1–5 остаются на прежней щедрой формуле: онбординг не трогаем.
+  if (isEconomyV2Enabled() && (playerLevel ?? 0) > 0) {
+    // 1–5 уровни карточки: прежняя щедрая норма (0.25 ч → 0.32 ч дохода),
+    // онбординг не меняется. С 6-го: 1.1–2 ч — «цена = часы фарма»,
+    // и она растёт вместе с доходом, поэтому витрина не обесценивается.
+    const nextLevel = safeLevel + 1;
+    const hours = economyV2UsesHourPrice(nextLevel)
+      ? economyV2PriceHours(nextLevel)
+      : hoursForCardLevel(safeLevel);
+    const income = expectedHourlyIncome(playerLevel as number) * economyV2PriceWeight(card.basePrice);
+    return Math.max(1, Math.floor(hours * income * (1 - safeDiscount)));
+  }
   const nominal = Math.max(1, Math.floor(base * globalIndex * (1 - safeDiscount)));
   // v6.6: каталог больше не может уйти выше цены в часах дохода.
   // Раньше 40–60 уровни стоили десятки миллионов часов; теперь —

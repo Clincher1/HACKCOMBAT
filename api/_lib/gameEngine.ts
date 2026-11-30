@@ -6,6 +6,7 @@ import { BACKDROPS_CONFIG, isBackdropKey } from '../../shared/backdrops.config';
 import { isNewbieProtectionActive, newPlayerSnapshotFromCounters } from '../../shared/onboarding.config';
 import {
   isCpuUpkeepV1Enabled,
+  isEconomyV2Enabled,
   isGameplayV3Enabled,
   isReferralV1Enabled,
   isRetentionV1Enabled,
@@ -799,6 +800,10 @@ function normalizeStats(raw: unknown): PlayerProgressStats {
     // v1: мусор в jsonb не должен «глушить» анонс навсегда — принимаем только
     // известный id, всё остальное читается как «ещё не видел».
     launchAnnouncement: src.launchAnnouncement === LAUNCH_ANNOUNCEMENT_ID ? LAUNCH_ANNOUNCEMENT_ID : undefined,
+    // ECONOMY_V2: белый список — без этих двух строк маркер сброса терялся бы
+    // на каждой записи, и аккаунт обнулялся бы на каждом init.
+    economyV2Reset: src.economyV2Reset === true,
+    economyV2ResetAt: isoOrNull(src.economyV2ResetAt),
     totalXpEarned: num(src.totalXpEarned, 1e12),
     lastTapClaimAt:
       typeof src.lastTapClaimAt === 'string' && !Number.isNaN(new Date(src.lastTapClaimAt).getTime())
@@ -3551,6 +3556,49 @@ function buildReferralPayload(record: StoredPlayerRecord): ReferralPayload {
 // ЗАЩИЩЁННЫЕ ПУБЛИЧНЫЕ МЕТОДЫ ИГРОВОГО ДВИЖКА ДЛЯ /api/*
 // ============================================================================
 
+/**
+ * ECONOMY_V2: одноразовый сброс накопленного.
+ *
+ * Зачем. Старая кривая позволяла набить миллионы за вечер: у владельца на
+ * третьем уровне лежало 14 000 000 Data, куплены все карточки. С новой кривой
+ * такое состояние — «богач с первого дня», и первый час игры в нём не проверить
+ * (любая цена мгновенно доступна). Поэтому при первом init после включения
+ * ECONOMY_V2 аккаунт приводится к стартовому экономическому состоянию.
+ *
+ * Что обнуляется: Data, Crypto, уровни карточек, взнос-в-полёте контракты,
+ * посчитанный, но не забранный оффлайн. Что сохраняется: уровень игрока и XP,
+ * ачивки, чипы, косметика, команда, питомцы, апгрейды «Базы» и сюжет — это
+ * следы игры, а не деньги.
+ *
+ * Идемпотентность: маркер stats.economyV2Reset пишется ДО сохранения и живёт в
+ * белом списке normalizeStats, поэтому второй init сброса не повторит.
+ * Выключенный флаг — функция не делает ничего.
+ */
+const ECONOMY_V2_RESET_ALERT: GameAlert = {
+  id: 'economy-v2-reset',
+  type: 'info',
+  title: '⚖️ Экономика перезапущена',
+  message:
+    'Кривая дохода и цен пересобрана: Data и Crypto обнулены, карточки начинаются с нуля. ' +
+    'Уровень, ачивки и косметика остались. Первый миллион теперь — событие, а не стартовый экран.',
+};
+
+function applyEconomyV2Reset(record: StoredPlayerRecord): boolean {
+  if (!isEconomyV2Enabled()) return false;
+  if (record.stats.economyV2Reset === true) return false;
+  // Стартовое состояние нового аккаунта (миграция 010): 250 Data, 5 Crypto.
+  // Ноль был бы строже старта и сломал бы «первый шаг» онбординга.
+  record.data = 250;
+  record.crypto = 5;
+  record.cards = {};
+  record.activeMissions = [];
+  record.stats.pendingOffline = null;
+  record.stats.cpuOff = [];
+  record.stats.economyV2Reset = true;
+  record.stats.economyV2ResetAt = new Date().toISOString();
+  return true;
+}
+
 export async function handleInitPlayer(
   user: VerifiedTelegramUser,
   clientIp?: string
@@ -3558,6 +3606,9 @@ export async function handleInitPlayer(
   return withPlayerLock(user.tgId, async () => {
     const { record, mode } = await loadPlayerRecord(user);
     const alerts: GameAlert[] = [];
+    // ECONOMY_V2: сброс строго ДО оффлайн-расчёта — иначе игрок получил бы
+    // «пока тебя не было» по старой, миллионной ставке.
+    if (applyEconomyV2Reset(record)) alerts.push(ECONOMY_V2_RESET_ALERT);
 
     // ------------------------------------------------------------------
     // v5.6: ОФФЛАЙН. Считаем «пока тебя не было» ДО синка, от lastSeenAt,

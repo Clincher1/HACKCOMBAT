@@ -1,6 +1,8 @@
 import { getMaxCardLevel } from './cards.config';
 import { CARDS_CONFIG, getCardLevelIncomeMultiplier, MAX_CARD_LEVEL } from './cards.config';
 import { resolveCpuModules } from './modules.config';
+import { isEconomyV2Enabled } from './config';
+import { economyV2PassivePerHour } from './economy.v2.config';
 import { getLevelProgress } from './hack.config';
 import {
   deskStageNextLevel,
@@ -651,10 +653,12 @@ export function computeDerivedStats(params: {
   // Проход 2: доход и тап дают только ВКЛЮЧЁННЫЕ модули.
   let baseDataPerHour = 0;
   let cardClickBonus = 0;
+  let enabledLevels = 0;
   for (const row of ownedModules) {
     if (disabledModules?.has(row.key)) continue;
     baseDataPerHour += row.card.dataPerHourPerLevel * row.incomeMult;
     cardClickBonus += (row.card.clickBonusPerLevel ?? 0) * row.incomeMult;
+    enabledLevels += row.level;
   }
 
   // УРОВЕНЬ = ОПЫТ. ТЗ v3: карточки дают доход, но не уровень — карьеру делают взломы.
@@ -665,6 +669,14 @@ export function computeDerivedStats(params: {
     levelProgress.xpToNext > 0
       ? Math.round((levelProgress.xpIntoLevel / levelProgress.xpToNext) * 100) / 100
       : 1;
+
+  // ECONOMY_V2 (правка А): пассив — степенная функция от суммы уровней, а не
+  // геометрическая сумма по карточкам. Причина: старая формула давала ×1.18 на
+  // каждую покупку и складывала это по 48 модулям, поэтому «купил — сразу купил
+  // ещё» сам себя ускорял. Здесь каждая следующая покупка весит меньше.
+  if (isEconomyV2Enabled()) {
+    baseDataPerHour = economyV2PassivePerHour(enabledLevels, level);
+  }
 
   let teamPassiveBonusPct = 0;
   let teamClickBonusPct = 0;
@@ -808,6 +820,10 @@ export function computeDerivedStats(params: {
     flatDataPerHour: flat.dataPerHour,
     flatMaxEnergy: flat.maxEnergy,
     flatClickPower: flat.clickPower,
+    // ECONOMY_V2: сервер — источник правды о том, какая кривая живёт в проде.
+    // Клиент выставляет свой флаг из этого поля, поэтому вкрутить серверный
+    // ECONOMY_V2 без VITE_ECONOMY_V2 нельзя «наполовину».
+    economyV2: isEconomyV2Enabled(),
     // Только при включённом флаге: наличие этих полей — сигнал для клиента.
     ...(cpuPlan
       ? { cpuReserved: cpuPlan.reserved, cpuFree: cpuPlan.free, cpuNextModule: cpuPlan.nextUpkeep }

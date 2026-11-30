@@ -10,6 +10,7 @@ import React, {
 import { useLocation } from 'react-router-dom';
 import { CARDS_CONFIG, getCardPrice, getMaxCardLevel } from '../../shared/cards.config';
 import { ENERGY_REGEN_SECONDS } from '../../shared/mechanics';
+import { configureFeatureFlags } from '../../shared/config';
 import type {
   ApiSyncResponse,
   HackSessionState,
@@ -499,6 +500,12 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
           : res.player;
 
       setPlayer(adjustedPlayer);
+      // ECONOMY_V2: сервер — источник правды о кривой. Клиент обязан считать
+      // цены тем же флагом, иначе он покажет старую цену, а сервер спишет новую.
+      // Поэтому флаг выставляется из payload до рендера цен, а не из VITE_*-переменной.
+      if (typeof adjustedPlayer.derived?.economyV2 === 'boolean') {
+        configureFeatureFlags({ economyV2: adjustedPlayer.derived.economyV2 });
+      }
       // v5.6: retention-снимок из того же ответа (нового запроса не нужно).
       const retentionSnapshot = res.retention ?? null;
       if (retentionSnapshot) setRetention(retentionSnapshot);

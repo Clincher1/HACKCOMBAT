@@ -44,6 +44,12 @@ export interface FeatureFlags {
    * не читается вообще.
    */
   cpuUpkeepV1: boolean;
+  /**
+   * v2.0 (экономика): новая кривая дохода и цен — доход в сотнях Data/ч на
+   * старте, цена шага карточки = 1–2 часа фактического дохода, пассивный доход
+   * растёт степенью, а не удвоением. Выключено = ровно прежняя кривая.
+   */
+  economyV2: boolean;
 }
 
 /** Значения по умолчанию. */
@@ -56,6 +62,10 @@ export const FEATURE_FLAGS: FeatureFlags = {
   // Выключено по умолчанию: механика выкатывается за флагом и включается
   // переменной окружения CPU_UPKEEP_V1=1, без правки кода.
   cpuUpkeepV1: false,
+  // Выключено по умолчанию: кривая ECONOMY_V2 включается переменной окружения
+  // ECONOMY_V2=1. Пока флаг выключен, ни доход, ни цены, ни сброс аккаунта
+  // не меняются — старая кривая остаётся откатом.
+  economyV2: false,
 };
 
 /** «1/true/on/yes» → true, «0/false/off/no» → false, всё остальное → undefined. */
@@ -87,6 +97,7 @@ export function configureFeatureFlags(next: Partial<FeatureFlags>): void {
   if (typeof next.referralV1 === 'boolean') FEATURE_FLAGS.referralV1 = next.referralV1;
   if (typeof next.gameplayV3 === 'boolean') FEATURE_FLAGS.gameplayV3 = next.gameplayV3;
   if (typeof next.cpuUpkeepV1 === 'boolean') FEATURE_FLAGS.cpuUpkeepV1 = next.cpuUpkeepV1;
+  if (typeof next.economyV2 === 'boolean') FEATURE_FLAGS.economyV2 = next.economyV2;
 }
 
 /** Включён ли гейт первого сеанса прямо сейчас. */
@@ -178,4 +189,20 @@ export function isGameplayV3Enabled(): boolean {
  */
 export function isCpuUpkeepV1Enabled(): boolean {
   return readEnvFlag('CPU_UPKEEP_V1') ?? readWindowFlag('cpuUpkeepV1') ?? FEATURE_FLAGS.cpuUpkeepV1;
+}
+
+/**
+ * Включена ли новая кривая экономики (v2.0, правка А).
+ *
+ * Цепочка приоритетов та же, что у остальных флагов:
+ *   1. серверная переменная ECONOMY_V2=1 (Vercel → Env);
+ *   2. window.__HK_FLAGS__.economyV2;
+ *   3. VITE_ECONOMY_V2 (читается в src/main.tsx);
+ *   4. значение по умолчанию (false).
+ *
+ * Выключенный флаг обязан быть инертным: награды контрактов, пассивный доход,
+ * цены карточек и разовый сброс аккаунта не меняются вообще.
+ */
+export function isEconomyV2Enabled(): boolean {
+  return readEnvFlag('ECONOMY_V2') ?? readWindowFlag('economyV2') ?? FEATURE_FLAGS.economyV2;
 }
