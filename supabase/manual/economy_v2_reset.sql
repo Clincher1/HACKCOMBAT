@@ -5,6 +5,9 @@
 -- сервер сам приводит аккаунт к стартовому экономическому состоянию один раз
 -- (см. applyEconomyV2Reset в api/_lib/gameEngine.ts, маркер stats.economyV2Reset).
 --
+-- Проверено 30.11.2026: карточки чистятся в таблице `cards`, колонки players.cards
+-- в схеме нет (первая версия файла падала с 42703).
+--
 -- Этот файл — ручной вариант для случая, когда нужно обнулить конкретный
 -- аккаунт ещё раз (например, повторно посмотреть первый час после правок
 -- онбординга). Сохраняет уровень, XP, ачивки, чипы, косметику, команду,
@@ -24,32 +27,34 @@ set search_path = public
 as $$
 declare
   v_now timestamptz := now();
+  v_player uuid;
 begin
-  return query
-  with target as (
-    update players p
-       set data = 250,
-           crypto = 5,
-           cards = '{}'::jsonb,
-           stats = coalesce(p.stats, '{}'::jsonb)
-                   || jsonb_build_object('economyV2Reset', true, 'economyV2ResetAt', v_now)
-                   || jsonb_build_object('pendingOffline', null, 'cpuOff', '[]'::jsonb)
-     where p.tg_id = p_tg_id
-    returning p.id, p.data, p.cards, p.stats
-  )
-  select target.id,
-         target.data,
-         coalesce(jsonb_array_length(jsonb_path_query_array(target.cards, '$.*')), 0),
-         v_now
-    from target;
+  select p.id into v_player from players p where p.tg_id = p_tg_id;
+  if v_player is null then
+    return;
+  end if;
+
+  -- Карточки живут в отдельной таблице `cards` (player_id, card_key, level),
+  -- а не в колонке players.cards — прежняя версия этой функции падала на
+  -- `column "cards" does not exist`.
+  delete from cards c where c.player_id = v_player;
 
   -- Контракты «в полёте» исчезают вместе с деньгами: они уже оплачены старым
   -- взносом и ссылались бы на награду старой кривой.
-  delete from missions m
-   using players p
-   where m.player_id = p.id
-     and p.tg_id = p_tg_id
-     and m.status = 'active';
+  delete from missions m where m.player_id = v_player and m.status = 'active';
+
+  update players p
+     set data = 250,
+         crypto = 5,
+         stats = coalesce(p.stats, '{}'::jsonb)
+                 || jsonb_build_object('economyV2Reset', true, 'economyV2ResetAt', v_now)
+                 || jsonb_build_object('pendingOffline', null, 'cpuOff', '[]'::jsonb)
+   where p.id = v_player
+  returning p.id, p.data into player_id, data_after;
+
+  cards_after := 0;
+  reset_at := v_now;
+  return next;
 end;
 $$;
 
