@@ -285,6 +285,14 @@ check(
     !hud.includes("from './Modals'")
 );
 
+check(
+  'онбординг — в ленивом чанке, но запрос уходит сразу на старте модуля (нет пустого первого кадра)',
+  !/import \{ Onboarding \} from/.test(read('src/App.tsx')) &&
+    read('src/App.tsx').includes("const onboardingChunk = import('./components/Onboarding')") &&
+    read('src/App.tsx').includes('<Onboarding />') &&
+    read('src/App.tsx').includes('fallback={null}')
+);
+
 const nav = read('src/components/BottomNav.tsx');
 const tabCount = (nav.match(/\{ to: '/g) ?? []).length;
 check('нижнее меню: ровно 5 вкладок (инвентарь живёт в профиле)', tabCount === 5, `${tabCount}`);
