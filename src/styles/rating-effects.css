@@ -1,0 +1,329 @@
+/**
+ * HACKER KOMBAT — косметические «крики» рейтинга и аватар Matrix Runner.
+ *
+ * Вынесено из index.css в v7.0 (вес): эти правила нужны только профилю
+ * (ProfilePage — ленивый чанк), а лежали в единственном критичном CSS, который
+ * браузер скачивает и блокирующе парсит до первого кадра. Vite отдаёт этот файл
+ * вместе с чанком ProfilePage, поэтому картинка не меняется — меняется момент
+ * доставки. Красная нить: триггеры, burst-анимации и оба кадра Matrix Runner.
+ */
+/* ---------------------------------------------------------------------------
+   v3.12: крик красного Петуха в рейтинге. Это локальный cosmetic burst:
+   текст подпрыгивает, разлетаются искры, а тап не делает сетевой запрос.
+   --------------------------------------------------------------------------- */
+.rooster-avatar-trigger { cursor: pointer; touch-action: manipulation; outline: none; }
+.rooster-avatar-trigger:focus-visible {
+  border-radius: 0.85rem;
+  box-shadow: 0 0 0 2px rgba(255, 48, 79, 0.9), 0 0 18px rgba(255, 48, 79, 0.65);
+}
+.rooster-burst {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 50;
+  width: max-content;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+}
+.rooster-burst__text {
+  display: block;
+  color: #fff4cf;
+  font-family: 'Russo One', 'Arial Black', sans-serif;
+  font-size: clamp(0.72rem, 2.4vw, 1rem);
+  font-weight: 900;
+  letter-spacing: 0.045em;
+  line-height: 1;
+  text-shadow:
+    0 0 3px #fff,
+    0 0 8px #ff304f,
+    0 0 16px #ff304f,
+    2px 3px 0 #8f1027;
+  white-space: nowrap;
+  animation: roosterBurstText 1.9s cubic-bezier(0.18, 0.82, 0.24, 1) both;
+}
+.rooster-burst__spark {
+  position: absolute;
+  color: #ffd166;
+  font-size: 1.1rem;
+  font-weight: 900;
+  line-height: 1;
+  text-shadow: 0 0 8px #ff304f;
+  animation: roosterBurstSpark 1.35s ease-out both;
+}
+.rooster-burst__spark--one { --rooster-x: -42px; --rooster-y: -34px; }
+.rooster-burst__spark--two { --rooster-x: 49px; --rooster-y: -27px; animation-delay: 70ms; }
+.rooster-burst__spark--three { --rooster-x: 43px; --rooster-y: 25px; animation-delay: 110ms; }
+.rooster-burst__spark--four { --rooster-x: -48px; --rooster-y: 24px; animation-delay: 40ms; }
+@keyframes roosterBurstText {
+  0% { opacity: 0; filter: blur(5px); transform: translateY(22px) scale(0.2) rotate(-8deg); }
+  16% { opacity: 1; filter: blur(0); transform: translateY(-13px) scale(1.18) rotate(3deg); }
+  31% { transform: translateY(5px) scale(0.94) rotate(-2deg); }
+  46% { transform: translateY(-8px) scale(1.06) rotate(1deg); }
+  68% { opacity: 1; transform: translateY(-35px) scale(1) rotate(0deg); }
+  100% { opacity: 0; filter: blur(2px); transform: translateY(-82px) scale(0.78) rotate(-4deg); }
+}
+@keyframes roosterBurstSpark {
+  0% { opacity: 0; transform: translate(0, 0) scale(0.1) rotate(0deg); }
+  18% {
+    opacity: 1;
+    transform: translate(calc(var(--rooster-x) * 0.35), calc(var(--rooster-y) * 0.35)) scale(1.25) rotate(45deg);
+  }
+  100% { opacity: 0; transform: translate(var(--rooster-x), var(--rooster-y)) scale(0.2) rotate(180deg); }
+}
+
+/* Радужный карась SolidPegasus: синий пузырьковый крик с эффектом под водой. */
+.fish-avatar-trigger { cursor: pointer; touch-action: manipulation; outline: none; }
+.fish-avatar-trigger:focus-visible {
+  border-radius: 0.85rem;
+  box-shadow: 0 0 0 2px rgba(93, 246, 255, 0.95), 0 0 20px rgba(59, 130, 246, 0.7);
+}
+.fish-burst {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 50;
+  width: max-content;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+}
+.fish-burst__text {
+  display: block;
+  color: #d9fbff;
+  font-family: 'Russo One', 'Arial Black', sans-serif;
+  font-size: clamp(0.72rem, 2.4vw, 1rem);
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  line-height: 1;
+  text-shadow:
+    0 0 3px #ffffff,
+    0 0 8px #5df6ff,
+    0 0 16px #1685e8,
+    2px 3px 0 #075985;
+  white-space: nowrap;
+  animation: fishBubbleText 2.1s ease-in-out both;
+}
+.fish-burst__bubble {
+  position: absolute;
+  color: #9ff7ff;
+  font-size: 1.15rem;
+  font-weight: 900;
+  line-height: 1;
+  opacity: 0;
+  text-shadow: 0 0 8px #1685e8;
+  animation: fishBubbleRise 1.85s ease-out both;
+}
+.fish-burst__bubble--one { --fish-x: -45px; --fish-y: -37px; }
+.fish-burst__bubble--two { --fish-x: 49px; --fish-y: -32px; animation-delay: 90ms; }
+.fish-burst__bubble--three { --fish-x: 45px; --fish-y: 28px; animation-delay: 150ms; }
+.fish-burst__bubble--four { --fish-x: -50px; --fish-y: 25px; animation-delay: 40ms; }
+@keyframes fishBubbleText {
+  0% { opacity: 0; filter: blur(6px); transform: translateY(20px) scale(0.32) skewX(-8deg); }
+  18% { opacity: 0.95; filter: blur(0); transform: translateY(-10px) scale(1.14) skewX(4deg); }
+  33% { transform: translateY(3px) scale(0.96) skewX(-3deg); }
+  48% { transform: translateY(-7px) scale(1.06) skewX(2deg); }
+  68% { opacity: 0.92; transform: translateY(-36px) scale(1) skewX(-1deg); }
+  100% { opacity: 0; filter: blur(3px); transform: translateY(-86px) scale(0.78) skewX(5deg); }
+}
+@keyframes fishBubbleRise {
+  0% { opacity: 0; transform: translate(0, 10px) scale(0.15); }
+  20% { opacity: 0.9; transform: translate(calc(var(--fish-x) * 0.28), calc(var(--fish-y) * 0.28)) scale(0.8); }
+  62% { opacity: 0.72; }
+  100% { opacity: 0; transform: translate(var(--fish-x), var(--fish-y)) scale(0.3); }
+}
+
+/* Matrix Runner: бегущий цифровой дождь для персонального аватара useryou2202. */
+.matrix-avatar {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  isolation: isolate;
+  /* v5.0: аватар — тёплое стекло, а не зелёная матрица. */
+  background:
+    radial-gradient(circle at 50% 46%, rgba(255, 154, 90, 0.3), transparent 56%),
+    linear-gradient(135deg, #2b1a10 0%, #3c2617 52%, #1a110b 100%);
+}
+.matrix-avatar__rain,
+.matrix-avatar__grid,
+.matrix-avatar__scanline,
+.matrix-avatar__vignette { position: absolute; inset: 0; pointer-events: none; }
+.matrix-avatar__rain {
+  z-index: 1;
+  overflow: hidden;
+  opacity: 0.55;
+  filter: drop-shadow(0 0 3px rgba(255, 154, 90, 0.45));
+}
+.matrix-avatar__column {
+  position: absolute;
+  top: -220%;
+  width: 10%;
+  height: 240%;
+  color: #ffcf9f;
+  font-family: 'Inter', ui-sans-serif, system-ui, sans-serif;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+  line-height: 1;
+  opacity: 0.74;
+  text-align: center;
+  text-shadow: 0 0 4px rgba(255, 154, 90, 0.55);
+  text-orientation: upright;
+  writing-mode: vertical-rl;
+  animation: matrixAvatarRain 3.2s linear infinite;
+}
+.matrix-avatar__column::first-letter { color: #fff4e6; text-shadow: 0 0 4px rgba(255, 244, 230, 0.7); }
+.matrix-avatar__column--1 { left: 1%; animation-delay: -2.4s; animation-duration: 2.7s; }
+.matrix-avatar__column--2 { left: 10%; animation-delay: -0.8s; animation-duration: 3.4s; opacity: 0.52; }
+.matrix-avatar__column--3 { left: 19%; animation-delay: -1.9s; animation-duration: 2.9s; }
+.matrix-avatar__column--4 { left: 28%; animation-delay: -0.25s; animation-duration: 3.7s; opacity: 0.62; }
+.matrix-avatar__column--5 { left: 37%; animation-delay: -1.35s; animation-duration: 2.8s; }
+.matrix-avatar__column--6 { left: 46%; animation-delay: -2.05s; animation-duration: 3.5s; opacity: 0.58; }
+.matrix-avatar__column--7 { left: 55%; animation-delay: -0.55s; animation-duration: 2.65s; }
+.matrix-avatar__column--8 { left: 64%; animation-delay: -1.7s; animation-duration: 3.25s; opacity: 0.58; }
+.matrix-avatar__column--9 { left: 73%; animation-delay: -2.8s; animation-duration: 2.95s; }
+.matrix-avatar__column--10 { left: 82%; animation-delay: -1.05s; animation-duration: 3.6s; opacity: 0.55; }
+.matrix-avatar__column--11 { left: 91%; animation-delay: -2.2s; animation-duration: 2.75s; }
+.matrix-avatar__column--12 { left: 97%; animation-delay: -0.4s; animation-duration: 3.35s; opacity: 0.48; }
+.matrix-avatar__grid {
+  z-index: 2;
+  opacity: 0.07;
+  background-image:
+    linear-gradient(rgba(255, 210, 170, 0.35) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 210, 170, 0.3) 1px, transparent 1px);
+  background-size: 9px 9px;
+  mix-blend-mode: screen;
+}
+.matrix-avatar__scanline {
+  z-index: 3;
+  top: -34%;
+  bottom: auto;
+  height: 28%;
+  background: linear-gradient(
+    180deg,
+    transparent,
+    rgba(182, 255, 203, 0.1) 22%,
+    rgba(66, 255, 119, 0.68) 50%,
+    rgba(182, 255, 203, 0.1) 78%,
+    transparent
+  );
+  filter: blur(1px);
+  opacity: 0.18;
+  animation: matrixAvatarScan 2.6s ease-in-out infinite;
+}
+.matrix-avatar__vignette {
+  z-index: 4;
+  background: radial-gradient(circle, transparent 37%, rgba(0, 10, 4, 0.72) 100%);
+  box-shadow: inset 0 0 11px rgba(0, 0, 0, 0.82);
+}
+.matrix-avatar__label {
+  position: absolute;
+  z-index: 5;
+  left: 50%;
+  top: 50%;
+  display: block;
+  padding: 2px 3px;
+  color: #effff3;
+  background: rgba(0, 20, 8, 0.82);
+  border: 1px solid rgba(182, 255, 203, 0.74);
+  border-radius: 3px;
+  box-shadow: 0 0 5px rgba(66, 255, 119, 0.9), inset 0 0 5px rgba(66, 255, 119, 0.24);
+  font-family: 'Share Tech Mono', 'Roboto Mono', ui-monospace, monospace;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  text-shadow: 0 0 3px #ffffff, 0 0 8px #42ff77;
+  white-space: nowrap;
+  transform: translate(-50%, -50%) scaleX(0.48);
+  transform-origin: center;
+  animation: matrixAvatarLabel 1.8s ease-in-out infinite;
+}
+@keyframes matrixAvatarRain {
+  0% { transform: translate3d(0, 0, 0); }
+  100% { transform: translate3d(0, 142%, 0); }
+}
+@keyframes matrixAvatarScan {
+  0%, 100% { opacity: 0; transform: translateY(0); }
+  18% { opacity: 0.2; }
+  52% { opacity: 1; }
+  86% { opacity: 0.14; }
+  100% { transform: translateY(480%); }
+}
+@keyframes matrixAvatarLabel {
+  0%, 100% { filter: brightness(0.88); text-shadow: 0 0 3px #ffffff, 0 0 7px #42ff77; }
+  50% {
+    filter: brightness(1.24);
+    text-shadow: 0 0 4px #ffffff, 0 0 12px #42ff77, 0 0 20px rgba(66, 255, 119, 0.8);
+  }
+}
+.matrix-avatar-trigger { cursor: pointer; touch-action: manipulation; outline: none; }
+.matrix-avatar-trigger:focus-visible {
+  border-radius: 0.85rem;
+  box-shadow: 0 0 0 2px rgba(66, 255, 119, 0.98), 0 0 22px rgba(66, 255, 119, 0.72);
+}
+.matrix-avatar__burst {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  overflow: hidden;
+  pointer-events: none;
+  border-radius: inherit;
+  background: rgba(0, 25, 10, 0.32);
+  box-shadow: inset 0 0 12px rgba(66, 255, 119, 0.72), 0 0 16px rgba(66, 255, 119, 0.7);
+}
+.matrix-avatar__burst-line {
+  position: absolute;
+  left: -125%;
+  width: 350%;
+  color: #b6ffcb;
+  font-family: 'Share Tech Mono', 'Roboto Mono', ui-monospace, monospace;
+  font-size: 8px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  line-height: 1;
+  opacity: 0;
+  text-shadow: 0 0 4px #ffffff, 0 0 9px #42ff77;
+  white-space: nowrap;
+  animation: matrixAvatarBurstLine 1.65s cubic-bezier(0.2, 0.8, 0.25, 1) both;
+}
+.matrix-avatar__burst-line--1 { top: 18%; --matrix-line-tilt: -5deg; }
+.matrix-avatar__burst-line--2 { top: 37%; animation-delay: 80ms; --matrix-line-tilt: 3deg; }
+.matrix-avatar__burst-line--3 { top: 58%; animation-delay: 140ms; --matrix-line-tilt: -2deg; }
+.matrix-avatar__burst-line--4 { top: 77%; animation-delay: 220ms; --matrix-line-tilt: 4deg; }
+.matrix-avatar__burst-label {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 2;
+  color: #f0fff4;
+  font-family: 'Share Tech Mono', 'Roboto Mono', ui-monospace, monospace;
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  text-shadow: 0 0 4px #ffffff, 0 0 11px #42ff77, 0 0 22px #18c964;
+  white-space: nowrap;
+  transform: translate(-50%, -50%) scaleX(0.48);
+  transform-origin: center;
+  animation: matrixAvatarBurstLabel 1.85s ease-out both;
+}
+@keyframes matrixAvatarBurstLine {
+  0% { opacity: 0; transform: translateX(-16%) rotate(var(--matrix-line-tilt, 0deg)); }
+  18% { opacity: 0.98; }
+  56% { opacity: 0.86; }
+  100% { opacity: 0; transform: translateX(68%) rotate(var(--matrix-line-tilt, 0deg)); }
+}
+@keyframes matrixAvatarBurstLabel {
+  0% { opacity: 0; filter: blur(7px); transform: translate(-50%, 30%) scaleX(0.34) scale(0.72); }
+  22% { opacity: 1; filter: blur(0); transform: translate(-50%, -50%) scaleX(0.48) scale(1.12); }
+  66% { opacity: 1; transform: translate(-50%, -50%) scaleX(0.48) scale(1); }
+  100% { opacity: 0; filter: blur(3px); transform: translate(-50%, -150%) scaleX(0.48) scale(0.82); }
+}
+
+/* Тот же принцип, что и в index.css: «меньше движения» гасится в одном месте.
+   Блок обязан лежать в ЭТОМ файле: он грузится после index.css, и оставленный
+   там media-запрос проиграл бы этим правилам по порядку. */
+@media (prefers-reduced-motion: reduce) {
+  .rooster-burst__text, .rooster-burst__spark, .fish-burst__text, .fish-burst__bubble,
+  .matrix-avatar__column, .matrix-avatar__scanline, .matrix-avatar__label,
+  .matrix-avatar__burst-line, .matrix-avatar__burst-label { animation-duration: 0.01ms; animation-iteration-count: 1; }
+}
