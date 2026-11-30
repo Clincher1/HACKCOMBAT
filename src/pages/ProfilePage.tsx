@@ -8,6 +8,9 @@ import { AchievementsPanel } from '../components/AchievementsPanel';
 import { InventoryPanel } from '../components/InventoryPanel';
 import { DonateCard } from '../components/DonateCard';
 import { ReferralCard } from '../components/ReferralCard';
+// v7.0 (вес): косметика рейтинга нужна только профилю — её CSS едет вместе с
+// этим ленивым чанком, а не в критичном index.css.
+import '../styles/rating-effects.css';
 import { MatrixAvatar } from '../components/MatrixAvatar';
 import { PublicProfileModal } from '../components/PublicProfileModal';
 import {

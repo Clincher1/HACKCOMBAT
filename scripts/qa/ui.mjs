@@ -652,7 +652,21 @@ check(
 
 // ── F. CSS ─────────────────────────────────────────────────────────────────
 const cssLines = cssSrc.split('\n').length;
-check('index.css не разросся (≤ 900 строк после ревизии)', cssLines <= 900, `${cssLines} строк`);
+// v7.0: косметика рейтинга уехала в src/styles/rating-effects.css (ездит с
+// ленивым чанком ProfilePage), поэтому потолок опущен с 900 до 640 — запас
+// зафиксирован, чтобы критические стили не начали расти обратно.
+check('index.css не разросся (≤ 640 строк после выноса косметики рейтинга)', cssLines <= 640, `${cssLines} строк`);
+const ratingCss = read('src/styles/rating-effects.css');
+check(
+  'косметика рейтинга живёт в CSS ленивого профиля, а не в критичном index.css',
+  ratingCss.includes('.rooster-burst__text') &&
+    ratingCss.includes('.matrix-avatar__column--12') &&
+    ratingCss.includes('@keyframes fishBubbleRise') &&
+    !cssSrc.includes('.rooster-burst') &&
+    !cssSrc.includes('@keyframes matrixAvatarRain') &&
+    read('src/pages/ProfilePage.tsx').includes("import '../styles/rating-effects.css'") &&
+    ratingCss.includes('prefers-reduced-motion: reduce')
+);
 const rmBlocks = (cssSrc.match(/@media \(prefers-reduced-motion: reduce\)/g) ?? []).length;
 check('один блок prefers-reduced-motion вместо восьми', rmBlocks === 1, `${rmBlocks}`);
 check(
@@ -661,13 +675,17 @@ check(
 );
 const cssWithoutComments = cssSrc.replace(/\/\*[\s\S]*?\*\//g, '');
 const declaredClasses = new Set((cssWithoutComments.match(/\.([a-zA-Z][\w-]*)/g) ?? []).map((cls) => cls.slice(1)));
-const dynamicPrefixes = ['loc-bg-', 'matrix-avatar__', 'rooster-burst', 'fish-burst', 'daily-incident', 'bd-', 'hud-'];
+// v7.0: 'hud-' убран из динамических префиксов — он прикрывал мёртвые
+// .hud-action/.hud-actions/.hud-action-label и .hud-glow__dot. Остался только
+// hud-glow--secondary: второй акцент HUD держим как возможность (см. проверку
+// пары акцентов ниже), хотя сейчас разметка берёт только --primary.
+const dynamicPrefixes = ['loc-bg-', 'matrix-avatar__', 'rooster-burst', 'fish-burst', 'daily-incident', 'bd-'];
 const allSource = tsxFiles.map((file) => fs.readFileSync(file, 'utf8')).join('\n');
 const deadClasses = Array.from(declaredClasses).filter(
   (cls) =>
     !allSource.includes(cls) &&
     !dynamicPrefixes.some((prefix) => cls.startsWith(prefix)) &&
-    !['font-display', 'font-num', 'cyber-grid-bg', 'scanline-overlay', 'no-scrollbar', 'alert-drop', 'loc-bg'].includes(cls)
+    !['font-display', 'font-num', 'cyber-grid-bg', 'scanline-overlay', 'no-scrollbar', 'alert-drop', 'loc-bg', 'hud-glow--secondary'].includes(cls)
 );
 check('в CSS нет классов, которых нет в разметке', deadClasses.length === 0, deadClasses.slice(0, 6).join(', '));
 
