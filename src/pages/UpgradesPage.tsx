@@ -446,7 +446,7 @@ export const UpgradesPage: React.FC = () => {
                           {cardCpuUpkeep(card)} · {cpuPlan?.enabled.has(card.key) ? 'ВКЛ' : 'ВЫКЛ'}
                         </button>
                       )}
-                      {indexMultiplier > 1.05 && (
+                      {!player.derived.economyV2 && indexMultiplier > 1.05 && (
                         <span className="text-[11px] font-bold px-1.5 py-0.5 rounded bg-[var(--ui-secondary)]/12 text-[var(--ui-secondary)]">
                           индекс цен ×{indexMultiplier.toFixed(1)}
                         </span>

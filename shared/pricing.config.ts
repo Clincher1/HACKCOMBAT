@@ -19,8 +19,9 @@
  * иначе игрок будет ждать дольше обещанного.
  */
 
+import { isEconomyV2Enabled } from './config';
 import { CONTRACT_CPU_COST_BY_TIER } from './economy.config';
-import { getMissionRewardScale } from './hack.config';
+import { MISSION_ENTRY_DATA_RATE, MISSION_ENTRY_MIN_DATA, getMissionRewardScale } from './hack.config';
 import { cpuRegenSecondsForLevel } from './mechanics';
 import { MISSIONS_CONFIG } from './missions.config';
 
@@ -47,6 +48,11 @@ export function contractsPerHour(level: number, tier: number): number {
  * Модель оптимистичная (как в аудите): без провалов и простоев.
  */
 export function expectedHourlyIncome(level: number): number {
+  // ECONOMY_V2: «фактический доход» — контракты по новой кривой, с шансом
+  // успеха, взносом, CPU и слотами. Именно от этой цифры считаются цены и
+  // подписи «≈ N ч дохода», поэтому модель обязана быть близка к игре, а не
+  // оптимистичной, как прежняя (см. аудит A4).
+  if (isEconomyV2Enabled()) return Math.max(1, economyV2ContractIncomePerHour(level));
   const safe = Math.max(1, Math.floor(Number(level) || 1));
   const scale = getMissionRewardScale(safe);
   const slots = missionSlotsForLevel(safe);
@@ -59,6 +65,37 @@ export function expectedHourlyIncome(level: number): number {
     if (perHour > best) best = perHour;
   }
   return Math.max(1, Math.round(best));
+}
+
+/**
+ * Доход/час по контрактам новой кривой (ECONOMY_V2), Data/ч.
+ *
+ * Считается по ЛУЧШЕМУ доступному на уровне контракту: чистая награда за вычетом
+ * Data-взноса с учётом шанса успеха, ограниченная слотами и зарядом CPU.
+ * Пассив карточек сюда не входит намеренно: цена шага привязана к контрактам,
+ * то есть к той части дохода, которую игрок получает независимо от покупок.
+ */
+export function economyV2ContractIncomePerHour(level: number): number {
+  const safe = Math.max(1, Math.floor(Number(level) || 1));
+  const scale = getMissionRewardScale(safe);
+  const slots = missionSlotsForLevel(safe);
+  const charge = cpuPerHour(safe);
+  let best = 0;
+  for (const mission of MISSIONS_CONFIG) {
+    if ((mission.minLevel ?? 1) > safe) continue;
+    const gross = Math.max(0, mission.baseDataReward) * scale;
+    const deposit = Math.max(MISSION_ENTRY_MIN_DATA, Math.ceil(gross * MISSION_ENTRY_DATA_RATE));
+    const chance = Math.min(1, Math.max(0, Number(mission.baseSuccess) || 0.88));
+    const net = Math.max(0, gross * chance - deposit * (1 - chance));
+    const cost = CONTRACT_CPU_COST_BY_TIER[mission.tier ?? 1] ?? CONTRACT_CPU_COST_BY_TIER[1];
+    const runsPerHour = Math.min(
+      (slots * 3600) / Math.max(60, mission.durationSec ?? 60),
+      charge / Math.max(1, cost)
+    );
+    const perHour = net * runsPerHour;
+    if (perHour > best) best = perHour;
+  }
+  return Math.max(0, Math.round(best));
 }
 
 /** Часы дохода за один уровень карточки: 0.25 ч → 8 ч на 60-м уровне. */

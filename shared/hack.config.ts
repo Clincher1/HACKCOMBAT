@@ -1,4 +1,5 @@
-import { isGameplayV3Enabled } from './config';
+import { isEconomyV2Enabled, isGameplayV3Enabled } from './config';
+import { economyV2RewardScale } from './economy.v2.config';
 import { getContractCpuCost } from './economy.config';
 import type { MissionConfig, MissionTargetType } from './types';
 
@@ -269,6 +270,10 @@ export const MISSION_REWARD_SOFT_CAP_LEVEL = 90;
 export const MISSION_REWARD_POST_CAP_GROWTH = 1.02;
 
 export function getMissionRewardScale(level: number): number {
+  // ECONOMY_V2: уровневая кривая из shared/economy.v2.config.ts. Тот же множитель
+  // используют движок (выплата), витрина (превью награды) и цены, поэтому
+  // «показано/начислено» не может разойтись. Выключенный флаг — прежняя формула.
+  if (isEconomyV2Enabled()) return economyV2RewardScale(level);
   const rawLevel = Number(level);
   const safe = Number.isFinite(rawLevel) ? Math.max(1, Math.floor(rawLevel)) : 1;
   const preCap = Math.min(safe, MISSION_REWARD_SOFT_CAP_LEVEL);
@@ -312,7 +317,12 @@ export function getMissionEntryCost(
     energy: isGameplayV3Enabled()
       ? getContractCpuCost(mission.tier)
       : Math.max(10, Math.ceil(Math.max(0, Number(mission.durationSec) || 0))),
-    data: Math.max(MISSION_ENTRY_MIN_DATA, Math.ceil(safeReward * MISSION_ENTRY_DATA_RATE)),
+    // ECONOMY_V2: награды масштабированы вниз, поэтому и взнос масштабируется —
+    // иначе пол MISSION_ENTRY_MIN_DATA (25) был бы больше самой награды на 1-м
+    // уровне, и каждый контракт работал бы в убыток.
+    data: isEconomyV2Enabled()
+      ? Math.max(1, Math.ceil(safeReward * MISSION_ENTRY_DATA_RATE))
+      : Math.max(MISSION_ENTRY_MIN_DATA, Math.ceil(safeReward * MISSION_ENTRY_DATA_RATE)),
   };
 }
 
